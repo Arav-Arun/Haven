@@ -35,7 +35,7 @@ Every screen is one indexed query. Nothing secret is indexed: only addresses, ra
 | `haven.link` | The link's end date | The link stops opening |
 | `haven.device` | 90 days, renewed while used | A lost laptop drops off the account on its own |
 | `haven.refresh` | 30 days | An unanswered key-refresh request clears itself |
-| Everything else | Arkiv's maximum (about 182 days) | Managers' clients renew folder records |
+| Everything else | Arkiv's maximum (about 182 days) | Owners' and managers' apps renew folder records, and each user's app renews its own key log, once they're within 30 days of expiring (`packages/core/src/client/renewal.ts`) |
 
 ## Arkiv features and where they show up
 

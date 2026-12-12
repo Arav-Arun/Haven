@@ -1,4 +1,4 @@
-// Shared by the live scripts (bootstrap, A1 checks, A4): env loading, clients, receipts printed as evidence lines.
+// Shared by the live scripts (bootstrap, rehearse, e2e): env loading, clients, receipts printed as evidence lines.
 // Keys come from the gitignored repo-root .env and apps/api/.env; only derived addresses are ever printed.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

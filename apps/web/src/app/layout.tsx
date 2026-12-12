@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   applicationName: "Haven",
   manifest: "/manifest.webmanifest",
   // `?v=` makes browsers drop icons they cached before the clay tile (5: after the monochrome ones).
-  icons: { icon: [{ url: "/favicon.png?v=5", sizes: "64x64", type: "image/png" }, { url: "/icon-192.png?v=5", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png?v=5" },
+  icons: { icon: [{ url: "/favicon.png?v=6", sizes: "64x64", type: "image/png" }, { url: "/icon-192.png?v=6", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png?v=6" },
   appleWebApp: { capable: true, title: "Haven", statusBarStyle: "default" },
   openGraph: {
     title: "Haven",

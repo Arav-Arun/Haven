@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyInfo } from "@haven/core";
+import { EXPLORERS, type KeyInfo } from "@haven/core";
 import { Button, EmptyState, ErrorNote, FingerprintWords, Skeleton, formatDate, inputClass, shortAddress, useNow } from "@haven/ui";
 import { BadgeCheck, CircleSlash, KeyRound, ShieldAlert, UserRound } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -10,7 +10,6 @@ import { Devices } from "@/components/KeyDirectory";
 import { config } from "@/lib/config";
 import { useDrive, useLoad } from "@/lib/drive";
 
-const ARKIV_EXPLORER = "https://rabdi.explorer.arkiv.network";
 
 const KIND: Record<KeyInfo["history"][number]["kind"], string> = {
   publish: "Key published",
@@ -90,7 +89,7 @@ function Profile({ name }: { name: string }) {
               </p>
               <p className="text-xs text-muted">
                 {e.at ? formatDate(e.at) : "time unknown"},{" "}
-                <a className="underline" href={`${ARKIV_EXPLORER}/entity/${e.arkivKey}`} target="_blank" rel="noreferrer noopener">
+                <a className="underline" href={`${EXPLORERS.arkiv}/entity/${e.arkivKey}`} target="_blank" rel="noreferrer noopener">
                   {shortAddress(e.arkivKey)}
                 </a>
               </p>
@@ -107,7 +106,7 @@ function Profile({ name }: { name: string }) {
             {k.ignored.map((x) => (
               <li key={x.arkivKey}>
                 seq {x.seq} by{" "}
-                <a className="underline" href={`${ARKIV_EXPLORER}/entity/${x.arkivKey}`} target="_blank" rel="noreferrer noopener">
+                <a className="underline" href={`${EXPLORERS.arkiv}/entity/${x.arkivKey}`} target="_blank" rel="noreferrer noopener">
                   {shortAddress(x.creator)}
                 </a>
               </li>

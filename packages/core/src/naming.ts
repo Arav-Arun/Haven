@@ -1,4 +1,4 @@
-// Names on the live ENSv2 deployment (HAVEN_PLAN.md sections 6, 9 and 15): the one-time app-name bootstrap
+// Names on the live ENSv2 deployment: the one-time app-name bootstrap
 // (haven.eth, rooms.haven.eth), and the two flows the API runs for users: claiming a name (POST /claim) and
 // creating an unlinked room (POST /room). The same calls are rehearsed against live Sepolia in
 // contracts/test/DriveRegistry.fork.t.sol.
@@ -63,7 +63,6 @@ export const NAME_OWNER_ROLES =
 
 /** PermissionedResolverLib (live): nobody gets these on a user's resolver, so it is frozen like the drive. */
 export const RESOLVER_UPGRADE_ROLES = (1n << 124n) | (1n << 252n);
-export const RESOLVER_SET_TEXT = 1n << 4n;
 
 // ---------------------------------------------------------------- shared steps
 
@@ -368,7 +367,7 @@ export async function createRoom(
 }
 
 /**
- * Client-side check after /claim (HAVEN_PLAN.md section 13, step 2): the API account holds no role on the resolver
+ * Client-side check after /claim: the API account holds no role on the resolver
  * or the drive root, the name points at both, and haven.key equals the user's own key.
  */
 export async function verifyClaim(

@@ -45,11 +45,6 @@ contracts/cache/
 contracts/broadcast/*/31337/
 contracts/broadcast/**/dry-run/
 
-# --- Extension packaging ---
-apps/extension/.output/
-*.crx
-*.xpi
-
 # --- Local infra state (Bee node data, Fly.io) ---
 infra/bee/data/
 infra/bee/.bee/
@@ -71,9 +66,3 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# --- Local agent settings ---
-.claude/settings.local.json
-
-# Internal notes for coding agents (kept locally, not published)
-docs/HANDOFF.md

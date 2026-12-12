@@ -1,15 +1,11 @@
-// Every fixed address the client uses (HAVEN_PLAN.md section 6). The single source is
+// Every fixed address the client uses. The single source is
 // contracts/deployments/sepolia.json, copied into generated.ts by `pnpm --filter @haven/core gen`; nothing here is
 // typed by hand. Our own contracts appear under `haven` once they are deployed.
 
 import { DriveError, type Address } from "@haven/types";
 import { parseAbi } from "viem";
-import { sepolia } from "viem/chains";
 
 import { sepoliaDeployment } from "./generated";
-
-export const SEPOLIA_CHAIN_ID = sepolia.id;
-export const ARKIV_CHAIN_ID = 7794095;
 
 export const EXPLORERS = {
   sepolia: "https://sepolia.etherscan.io",
@@ -50,12 +46,6 @@ export function requireDeployed(
 // The live Sepolia ENSv2 deployment is ENS branch audit-results-19102026 (6aac7c6), newer than the 48b3e2d our
 // DriveRegistry inherits. These are the functions we call on the live contracts, copied from that branch and checked
 // against their onchain selectors (contracts/test/DriveRegistry.fork.t.sol runs every flow through them).
-
-/** UniversalResolverV2: resolution only. */
-export const universalResolverV2Abi = parseAbi([
-  "function findResolver(bytes name) view returns (address resolver, bytes32 node, uint256 offset)",
-  "function resolve(bytes name, bytes data) view returns (bytes, address)",
-]);
 
 /** UniversalHelper: the registry walk (it moved out of UniversalResolverV2 in the live deployment). */
 export const universalHelperAbi = parseAbi([

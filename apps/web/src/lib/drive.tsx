@@ -3,26 +3,22 @@
 import { createDriveClient, type HavenClient } from "@haven/core";
 import { createWebStorage } from "@haven/platform";
 import type { Identity, Receipt } from "@haven/types";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAnon } from "./anon";
 import { CLIENT_NEEDS, config, missingConfig } from "./config";
 
-/** The one place the app gets a DriveClient: @haven/core's createDriveClient. There is no mock. */
+// The one place the app gets a DriveClient: @haven/core's createDriveClient. There is no mock.
 
-/** Whose keys this tab is using: your own, or one of the two "Try it" personas, each with its own storage. */
-export type Profile = "me" | "founder" | "investor";
+/** What this device keeps per account outside the client's storage (quick-start lists, receipts, housekeeping). */
+const ACCOUNT_KEYS = ["haven:view:", "haven:receipts:", "haven:housekeeping:"];
 
-/** How the two "Try it" personas are named on screen (the ids stay as they are, so saved sessions keep working). */
-export const PERSONA = {
-  founder: { name: "owner", title: "The owner", label: "owner" },
-  investor: { name: "recipient", title: "The recipient", label: "guest" },
-} as const;
-const PROFILE_KEY = "haven:profile";
-
-function storageName(p: Profile) {
-  return p === "me" ? "haven" : `haven-try-${p}`;
+/** Forgets what this device kept about the account that's leaving. */
+export function forgetAccountCache(): void {
+  for (const k of Object.keys(localStorage)) if (ACCOUNT_KEYS.some((p) => k.startsWith(p))) localStorage.removeItem(k);
 }
 
+/** How often the owner's app runs housekeeping on its own (team sync, members' gas, key refreshes, renewals). */
+const HOUSEKEEPING_EVERY_MS = 6 * 3600_000;
 
 function unavailableReason(): string | null {
   const missing = missingConfig(CLIENT_NEEDS);
@@ -30,10 +26,10 @@ function unavailableReason(): string | null {
   return null;
 }
 
-/** A client for one profile. Exported for "Try it", which keeps both personas signed in at once. */
-export function makeClient(profile: Profile): HavenClient | null {
+/** The app's one client, on this device's encrypted storage. */
+function makeClient(): HavenClient | null {
   if (unavailableReason()) return null;
-  const storage = createWebStorage({ dbName: storageName(profile) });
+  const storage = createWebStorage({ dbName: "haven" });
   return createDriveClient({
     anon: getAnon(),
     storage,
@@ -51,8 +47,6 @@ interface DriveState {
   client: HavenClient | null;
   /** Why there is no client, in a sentence for the screen. */
   unavailable: string | null;
-  profile: Profile;
-  setProfile: (p: Profile) => void;
   identity: Identity | null;
   /** True until the stored session has been checked. */
   restoring: boolean;
@@ -63,17 +57,11 @@ interface DriveState {
 const Ctx = createContext<DriveState | null>(null);
 
 export function DriveProvider({ children }: { children: ReactNode }) {
-  const [profile, setProfileState] = useState<Profile>("me");
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
 
-  useEffect(() => {
-    const saved = sessionStorage.getItem(PROFILE_KEY);
-    if (saved === "founder" || saved === "investor") setProfileState(saved);
-  }, []);
-
-  const client = useMemo(() => (typeof window === "undefined" ? null : makeClient(profile)), [profile]);
+  const client = useMemo(() => (typeof window === "undefined" ? null : makeClient()), []);
   const unavailable = useMemo(() => unavailableReason(), []);
 
   useEffect(() => {
@@ -93,7 +81,7 @@ export function DriveProvider({ children }: { children: ReactNode }) {
     // The app opens before this device is checked; if it turns out to be revoked, the client signs out and says so here.
     const offSignedOut = client.onSignedOut(() => {
       if (!live) return;
-      for (const k of Object.keys(localStorage)) if (k.startsWith("haven:view:") || k.startsWith("haven:receipts:")) localStorage.removeItem(k);
+      forgetAccountCache();
       setIdentity(null);
     });
     return () => {
@@ -101,11 +89,11 @@ export function DriveProvider({ children }: { children: ReactNode }) {
       off();
       offSignedOut();
     };
-  }, [client, profile]);
+  }, [client]);
 
   // Receipts are kept on this device for the signed-in account (the last 50), so the drawer still shows what happened
   // after a reload. One still running when the page closed is shown as finished: it can't report back any more.
-  const receiptsKey = identity ? `haven:receipts:${profile}:${identity.driveKey}` : null;
+  const receiptsKey = identity ? `haven:receipts:${identity.driveKey}` : null;
   useEffect(() => {
     if (!receiptsKey) return;
     try {
@@ -130,15 +118,20 @@ export function DriveProvider({ children }: { children: ReactNode }) {
     }
   }, [receiptsKey, receipts]);
 
-  const setProfile = useCallback((p: Profile) => {
-    if (p === "me") sessionStorage.removeItem(PROFILE_KEY);
-    else sessionStorage.setItem(PROFILE_KEY, p);
-    setProfileState(p);
-  }, []);
+  // The protocol expects an owner's or manager's app to do the upkeep nobody else will: keep team rules in sync, top
+  // up members' gas, close refresh requests and renew what Arkiv would otherwise expire. It runs in the background,
+  // once per account every few hours; Settings can still run it by hand.
+  useEffect(() => {
+    if (!client || !identity?.ensName) return;
+    const key = `haven:housekeeping:${identity.driveKey}`;
+    if (Date.now() - Number(localStorage.getItem(key) ?? 0) < HOUSEKEEPING_EVERY_MS) return;
+    localStorage.setItem(key, String(Date.now()));
+    void client.maintain().catch(() => undefined); // each step reports in the receipts drawer
+  }, [client, identity]);
 
   const value = useMemo(
-    () => ({ client, unavailable, profile, setProfile, identity, restoring, setIdentity, receipts }),
-    [client, unavailable, profile, setProfile, identity, restoring, receipts],
+    () => ({ client, unavailable, identity, restoring, setIdentity, receipts }),
+    [client, unavailable, identity, restoring, receipts],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -149,22 +142,22 @@ export function useDrive(): DriveState {
   return v;
 }
 
-/** Runs `load` with the client whenever its inputs change, with loading and error state. */
 /**
- * Loads something from the client. With `cache`, the last result for this account is shown at once (kept on this
- * device until sign-out) while a fresh one loads behind it, so pages open with your folders straight away.
+ * Runs `load` with the client whenever its inputs change, with loading and error state. With `cache`, the last
+ * result for this account is shown at once (kept on this device until sign-out) while a fresh one loads behind it, so
+ * pages open with your folders straight away.
  */
 export function useLoad<T>(load: ((c: HavenClient) => Promise<T>) | null, deps: unknown[], cache?: string) {
-  const { client, identity, profile } = useDrive();
+  const { client, identity } = useDrive();
   const identityRef = useRef<string | null>(null);
   identityRef.current = identity?.driveKey ?? null;
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
-  // Keyed by tab profile, not by the account: the account is only known after start-up lookups, which is what this is
-  // here to skip. Each entry records whose it is, and is dropped if a different account turns out to be signed in.
-  const key = cache ? `haven:view:${profile}:${cache}` : null;
+  // Not keyed by the account: the account is only known after start-up lookups, which is what this is here to skip.
+  // Each entry records whose it is, and is dropped if a different account turns out to be signed in.
+  const key = cache ? `haven:view:${cache}` : null;
   const me = identity?.driveKey ?? null;
   useEffect(() => {
     if (!key || !me) return;

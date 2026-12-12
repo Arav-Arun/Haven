@@ -85,6 +85,14 @@ describe("folders and names", () => {
     expect(children.find((c) => c.label === mounted)?.registry).toBe(folder.registry);
     const inFolder = await listChildren(chain.public, folder.registry, { fromBlock: blockNumber });
     expect(inFolder).toEqual([expect.objectContaining({ label: link.label, registry: null })]);
+
+    // Scanning in two parts (as the client does between visits, with an overlap) finds exactly what one scan finds.
+    const tip = await chain.public.getBlockNumber({ cacheTime: 0 });
+    const mid = blockNumber + (tip - blockNumber) / 2n;
+    const first = await listChildren(chain.public, root, { fromBlock: blockNumber, toBlock: mid });
+    const rest = await listChildren(chain.public, root, { fromBlock: mid > 2n ? mid - 2n : 0n, toBlock: tip });
+    const merged = new Map([...first, ...rest].map((c) => [c.label, c.registry]));
+    expect(new Map(children.map((c) => [c.label, c.registry]))).toEqual(merged);
   });
 
   it("refuses a taken label with NAME_TAKEN and a caller without the role with NOT_AUTHORIZED", async () => {

@@ -81,7 +81,7 @@ export function AnonymousUploads({
 }
 
 /** What an anonymous file's proof showed, and what it doesn't reveal. */
-export function ProofDialog({ client, file, onClose }: { client: HavenClient; file: FileEntry; onClose: () => void }) {
+export function ProofDialog({ file, onClose }: { file: FileEntry; onClose: () => void }) {
   const proof = useLoad((c) => c.fileProof(file), [file.arkivKey]);
   const p: FileProof | null = proof.data;
   return (

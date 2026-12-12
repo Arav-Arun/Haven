@@ -1,5 +1,5 @@
 // Padding: every encrypted file is exactly one bucket size, so its real size doesn't show
-// (HAVEN_PLAN.md section 7). The AES-GCM nonce and tag are counted inside the bucket.
+//. The AES-GCM nonce and tag are counted inside the bucket.
 //
 //   blob = AES-GCM(fileKey, [4-byte big-endian length][data][zeros])  →  nonce ‖ ciphertext ‖ tag
 //   len(blob) = bucket, exactly

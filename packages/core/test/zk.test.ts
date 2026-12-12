@@ -100,7 +100,7 @@ describe("zk writes", () => {
   it("builds the writer group from signed joins and the access history", async () => {
     const history = new History();
     const [a, b, c, d] = [generatePrivateKey(), generatePrivateKey(), generatePrivateKey(), generatePrivateKey()];
-    const [A, B, C, D] = [a, b, c, d].map((k) => privateKeyToAccount(k).address);
+    const [A, B, C] = [a, b, c].map((k) => privateKeyToAccount(k).address);
     history.grant(A!, 0);
     history.grant(B!, 0, 500); // access ends at 500
     history.grant(C!, 0);
@@ -151,8 +151,10 @@ describe("zk writes", () => {
     const outside = entry(200n, other, packProof(await proveWrite(zkIdentity(outsider, folder), fake, zkFileMessage(other), files)));
     const garbage = entry(100n, other, randomBytes(10));
     const mutable = entry(100n, file, good.proof, false);
+    // the same entry posted again straight to Arkiv, proof and all
+    const replay = entry(120n, file, good.proof);
 
-    const { valid, hidden } = await checkZkFiles([good, tampered, stale, outside, garbage, mutable], joins, folder, history, clock);
+    const { valid, hidden } = await checkZkFiles([replay, good, tampered, stale, outside, garbage, mutable], joins, folder, history, clock);
     expect(valid.map((v) => v.key)).toEqual([good.key]);
     expect(valid[0]!.zk.writers).toBe(3);
     const why = new Map(hidden.map((h) => [h.record.key, h.reason]));
@@ -161,5 +163,6 @@ describe("zk writes", () => {
     expect(why.get(outside.key)).toBe("not-a-writer");
     expect(why.get(garbage.key)).toBe("bad-proof");
     expect(why.get(mutable.key)).toBe("not-readonly");
+    expect(why.get(replay.key)).toBe("replayed");
   }, 120_000);
 });

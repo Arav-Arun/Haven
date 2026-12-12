@@ -1,4 +1,4 @@
-// Sign-in and identity keys (HAVEN_PLAN.md section 5).
+// Sign-in and identity keys.
 //
 // Every identity comes from one secret seed:
 //   wallet  → r ‖ s of the signature of the fixed sign-in message (v is ignored, as in the Fluidkey kit, because
@@ -138,15 +138,6 @@ export function roomKey(keys: IdentityKeys, n: number): Hex {
 /** Seals the user's own key copies for a folder: HKDF(K or K_room, folder). */
 export function ownSealKey(privateKey: Hex, folder: Address): Uint8Array {
   return hkdf(hexToBytes(privateKey), `seal/${folder.toLowerCase()}`);
-}
-
-/**
- * The passkey user's main wallet W: a key from a SECOND PRF evaluation (different salt), made only after a fresh
- * passkey prompt and never stored, so the dangerous roles stay behind a user gesture.
- */
-export function passkeyMainWalletKey(secondPrf: Uint8Array): Hex {
-  if (secondPrf.length !== 32) throw new DriveError("UNKNOWN", "PRF output must be 32 bytes");
-  return toPrivateKey(hkdf(secondPrf, "main-wallet"));
 }
 
 // ---------------------------------------------------------------- wallet checks

@@ -1,7 +1,7 @@
 // The add-ons' part of the client interface (F1 key directory, F2 subtree sharing, F4 live updates, Z1 anonymous
 // writes).
 //
-// packages/types/src/index.ts is frozen on our branches (CLAUDE.md), so these additions live here as an extension of
+// packages/types/src/index.ts is kept stable, so these additions live here as an extension of
 // DriveClient. They are exactly the optional members the add-ons spec lists, plus a few fields the UI needed
 // (marked). docs/requests-b.md asks for them to be copied into @haven/types on main once both people agree.
 

@@ -91,7 +91,7 @@ export function PullUpFooter({ children, surface = "page-surface" }: { children:
 const LINKS = [
   { label: "Open Haven", href: "/drive/" },
   ...(haven.appRegistry ? [{ label: "Contracts on Etherscan", href: `${config.explorerUrl}/address/${haven.appRegistry}`, external: true }] : []),
-  { label: "Source code", href: "https://github.com/Arav-Arun/ETHGlobalMumbai", external: true },
+  { label: "Source code", href: "https://github.com/Arav-Arun/Haven", external: true },
 ] as { label: string; href: string; external?: boolean }[];
 
 function SiteFooter({ progress }: { progress: number }) {

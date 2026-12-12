@@ -19,7 +19,6 @@ People who share sensitive files with outsiders and don't want the platform, or 
 ## Try it today (testnets)
 
 - Website: [havenethglobal.xyz](https://havenethglobal.xyz), signing in with a wallet
-- No wallet: [havenethglobal.xyz/try](https://havenethglobal.xyz/try/) creates two fresh identities in one tab
 - Phone: Settings → Install the app. Android also gets "Share to Haven" in the system share sheet
 - Cost to the user: one signature. Names are sponsored, and viewers send no transactions
 

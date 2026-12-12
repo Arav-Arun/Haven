@@ -56,6 +56,6 @@ export const config = {
   walletConnectProjectId: raw.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ?? "",
   /** Sepolia's block explorer, from viem's chain definition. */
   explorerUrl: sepolia.blockExplorers.default.url,
-  /** The parent of every claimed name (HAVEN_PLAN.md section 5): alice.haven.eth. */
+  /** The parent of every claimed name: alice.haven.eth. */
   ensParent: "haven.eth",
 };

@@ -1,7 +1,5 @@
 "use client";
 
-import Link from "next/link";
-
 import { NETWORKS } from "@haven/platform";
 import type { AnonStatus, PrivateNetwork, Receipt } from "@haven/types";
 import { Button, ErrorNote, shortAddress } from "@haven/ui";
@@ -43,7 +41,7 @@ function Install() {
 
 /** Who is signed in, the housekeeping run, and sign-out. */
 function Account() {
-  const { client, identity, profile } = useDrive();
+  const { client, identity } = useDrive();
   const signOut = useSignOut();
   const [ran, setRan] = useState<Receipt[] | null>(null);
   const [pending, setPending] = useState<"maintain" | "signout" | null>(null);
@@ -65,7 +63,7 @@ function Account() {
 
   return (
     <section className="surface rounded-2xl p-5 text-sm">
-      <h2 className="font-medium">Account{profile !== "me" && ` (Try it: the ${profile})`}</h2>
+      <h2 className="font-medium">Account</h2>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
         <dt className="text-muted">Name</dt>
         <dd>{identity.ensName ?? "None yet"}</dd>

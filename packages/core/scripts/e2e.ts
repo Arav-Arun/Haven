@@ -1,4 +1,4 @@
-// End to end through the real DriveClient (PLAN_A.md step A6 "Done when"), against live Sepolia, Arkiv, Bee and a
+// End to end through the real DriveClient, against live Sepolia, Arkiv, Bee and a
 // running apps/api. Three fresh random identities, nothing pre-seeded:
 //   1. Founder, Investor and Editor sign in and claim names.   2. Founder makes a room and uploads two files.
 //   3. Founder shares: Investor as viewer until ~3 minutes from now, Editor as editor with no end.

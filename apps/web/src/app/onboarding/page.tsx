@@ -10,7 +10,7 @@ import { useAccount, useSignMessage } from "wagmi";
 import { ConnectWallet, useWalletKind } from "@/components/ConnectWallet";
 import { config } from "@/lib/config";
 import { useDrive } from "@/lib/drive";
-import { HavenMark } from "@/components/landing/Logo";
+import { HavenLine } from "@/components/landing/Logo";
 import "./onboarding.css";
 
 function Step({ n, title, description, done, active, children }: { n: number; title: string; description: string; done: boolean; active: boolean; children?: ReactNode }) {
@@ -199,13 +199,9 @@ function ClaimStep({ client, onClaimed }: { client: DriveClient; onClaimed: (i: 
 
 export default function Onboarding() {
   const router = useRouter();
-  const { client, unavailable, identity, setIdentity, restoring, profile, setProfile } = useDrive();
+  const { client, unavailable, identity, setIdentity, restoring } = useDrive();
   const { isConnected } = useAccount();
   const kind = useWalletKind();
-
-  useEffect(() => {
-    if (profile !== "me") setProfile("me");
-  }, [profile, setProfile]);
 
   const signedIn = !!identity;
   const named = !!identity?.ensName;
@@ -216,7 +212,7 @@ export default function Onboarding() {
       <div className="mx-auto min-h-[calc(100dvh-1.5rem)] max-w-[1600px] overflow-hidden rounded-[26px] border border-white/90 bg-white/55 sm:min-h-[calc(100dvh-2.5rem)]">
       <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-7">
         <Link href="/" aria-label="Haven home" className="flex items-center gap-2.5 text-[#0d1b33]">
-          <HavenMark size={36} />
+          <HavenLine size={36} className="text-[#0d1b33]" />
           <span className="text-lg font-semibold tracking-tight">Haven</span>
         </Link>
       </header>
@@ -225,8 +221,7 @@ export default function Onboarding() {
           <ArrowLeft size={15} aria-hidden /> Back to home
         </Link>
         <div className="mt-8 sm:mt-10">
-          <p className="text-sm font-semibold text-[#3972d9]">Get started</p>
-          <h1 className="haven-onboarding-title mt-3 text-5xl text-[#0d1b33] sm:text-7xl">Sign in to Haven.</h1>
+          <h1 className="haven-onboarding-title text-5xl text-[#0d1b33] sm:text-7xl">Sign in to Haven.</h1>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-[#60718d] sm:text-base">Connect your wallet to start sharing privately.</p>
         </div>
         {!restoring && !client && (
@@ -257,9 +252,6 @@ export default function Onboarding() {
           </Step>
         </ol>
         </section>
-        <div className="mt-6 px-1 text-center text-sm text-[#60718d]">
-          No wallet? <Link href="/try" className="font-medium text-[#2563eb] underline-offset-4 hover:underline">Try it without one</Link>
-        </div>
       </main>
       </div>
     </div>

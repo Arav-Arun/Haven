@@ -1,4 +1,4 @@
-// ENS on Sepolia (HAVEN_PLAN.md section 6): reads through UniversalResolverV2 and the DriveRegistry views, and the
+// ENS on Sepolia: reads through UniversalResolverV2 and the DriveRegistry views, and the
 // everyday writes signed by K or K_room. Every write is simulated first (so a revert comes back as a named error),
 // then sent, waited for, and reported as a "sepolia-tx" receipt step.
 //
@@ -15,6 +15,7 @@ import {
   getAddress,
   isAddressEqual,
   keccak256,
+  type AbiEvent,
   type Log,
   parseEventLogs,
   type PublicClient,
@@ -412,6 +413,33 @@ export interface ListChildrenOptions {
  * Child names of a registry, from its LabelRegistered events (eth_getLogs), each checked against the live
  * getSubregistry so expired or re-pointed names don't show. The latest registration of a label wins.
  */
+/**
+ * eth_getLogs over any range: in chunks of `maxRange` blocks (providers cap how many one call may cover), halving a
+ * chunk that is refused and retrying from the same start. `toBlock` defaults to the latest block.
+ */
+export async function scanLogs(
+  client: SepoliaReader,
+  q: { address: Address; event: AbiEvent; fromBlock: bigint; toBlock?: bigint; maxRange?: bigint },
+  what: string,
+): Promise<Log[]> {
+  // cacheTime 0: viem otherwise reuses a block number up to one polling interval old, missing what landed since.
+  const latest = q.toBlock ?? (await client.getBlockNumber({ cacheTime: 0 }));
+  let range = q.maxRange ?? 50_000n;
+  const logs: Log[] = [];
+  let from = q.fromBlock;
+  while (from <= latest) {
+    const to = from + range - 1n > latest ? latest : from + range - 1n;
+    try {
+      logs.push(...(await client.getLogs({ address: q.address, event: q.event, fromBlock: from, toBlock: to })));
+      from = to + 1n;
+    } catch (error) {
+      if (range <= 1n) throw toDriveError(error, what);
+      range /= 2n;
+    }
+  }
+  return logs;
+}
+
 export async function listChildren(
   client: SepoliaReader,
   registry: Address,
@@ -419,21 +447,7 @@ export async function listChildren(
 ): Promise<ChildName[]> {
   const event = driveRegistryAbi.find((e) => e.type === "event" && e.name === "LabelRegistered");
   if (!event || event.type !== "event") throw new Error("LabelRegistered missing from the ABI");
-  // cacheTime 0: viem otherwise reuses a block number up to one polling interval old, missing names registered since.
-  const latest = options.toBlock ?? (await client.getBlockNumber({ cacheTime: 0 }));
-  let range = options.maxRange ?? 50_000n;
-  const logs: Log[] = [];
-  let from = options.fromBlock;
-  while (from <= latest) {
-    const to = from + range - 1n > latest ? latest : from + range - 1n;
-    try {
-      logs.push(...(await client.getLogs({ address: registry, event, fromBlock: from, toBlock: to })));
-      from = to + 1n;
-    } catch (error) {
-      if (range <= 1n) throw toDriveError(error, "listing child names");
-      range /= 2n; // providers cap the range of eth_getLogs; retry the same start with a smaller one
-    }
-  }
+  const logs = await scanLogs(client, { address: registry, event, ...options }, "listing child names");
   const parsed = parseEventLogs({ abi: driveRegistryAbi, eventName: "LabelRegistered", logs });
   const byLabel = new Map<string, ChildName>();
   for (const log of parsed) {
@@ -457,7 +471,7 @@ export async function listChildren(
  * private network instead of one per label). Falls back to one call per label where the chain has no Multicall3 (a
  * local test chain) or the batch fails, and for any single label the batch couldn't read.
  */
-async function subregistries(client: SepoliaReader, registry: Address, labels: string[]): Promise<(Address | null)[]> {
+export async function subregistries(client: SepoliaReader, registry: Address, labels: string[]): Promise<(Address | null)[]> {
   const one = (label: string) => getSubregistry(client, registry, label);
   // The fallback: a few at a time, since a burst of parallel reads through a mixnet is what fails.
   const fewAtATime = async () => {

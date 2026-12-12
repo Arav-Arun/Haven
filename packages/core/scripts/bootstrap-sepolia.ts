@@ -1,4 +1,4 @@
-// One-time Sepolia setup (PLAN_A A1 check 1 and the A2 deploy). Idempotent: each step checks the chain and
+// One-time Sepolia setup. Idempotent: each step checks the chain and
 // contracts/deployments/sepolia.json first, so a partial run resumes where it stopped.
 //   1. DriveRegistry implementation: deployed from contracts/out with viem, then verified on Etherscan with
 //      `forge verify-contract` when ETHERSCAN_API_KEY is set.
@@ -7,7 +7,7 @@
 //   3. rooms.haven.eth: another stock UserRegistry under haven.eth.
 //   4. The relayer (API key) gets ROLE_REGISTRAR on both registries and nothing else.
 // Every address is recorded in contracts/deployments/sepolia.json as soon as it exists, then `gen` runs.
-// The deployer moves the names to a team Safe later (HAVEN_PLAN.md section 6).
+// The deployer moves the names to a team Safe later.
 //
 // Run: pnpm --filter @haven/core bootstrap
 // Needs: SEPOLIA_RPC_URL, DEPLOYER_PRIVATE_KEY and RELAYER_PRIVATE_KEY (both funded with Sepolia ETH);
@@ -20,6 +20,7 @@ import { resolve } from "node:path";
 import type { Address, Hex } from "@haven/types";
 import { type Abi, encodeAbiParameters, formatEther, getAddress, isAddressEqual, parseAbiParameters } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { sepolia } from "viem/chains";
 
 import { ensv2 } from "../src/addresses";
 import { findRegistry, registerName } from "../src/ens";
@@ -62,7 +63,7 @@ const step = stepLogger("deployer", reader);
 const recorded = () => readDeployment().haven as Record<string, string | number | undefined>;
 
 log(`# Sepolia bootstrap, ${new Date().toISOString()}`);
-if ((await reader.getChainId()) !== 11155111) throw new Error("SEPOLIA_RPC_URL is not Sepolia");
+if ((await reader.getChainId()) !== sepolia.id) throw new Error("SEPOLIA_RPC_URL is not Sepolia");
 log(`- deployer ${deployer}: ${formatEther(await reader.getBalance({ address: deployer }))} ETH`);
 log(`- relayer ${relayer}: ${formatEther(await reader.getBalance({ address: relayer }))} ETH`);
 

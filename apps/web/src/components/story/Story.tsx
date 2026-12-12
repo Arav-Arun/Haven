@@ -17,10 +17,9 @@ import "lenis/dist/lenis.css";
 import { ArrowRight, Check, Lock } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { HavenLogo, HavenMark } from "@/components/landing/Logo";
+import { HavenLine, HavenLogo } from "@/components/landing/Logo";
 import { PullUpFooter } from "@/components/SiteFooter";
-import { Faq, Privacy, Tracks } from "@/components/landing/More";
-import { Steps } from "@/components/landing/Steps";
+import { Faq, Networks, Privacy } from "@/components/landing/More";
 import { useDrive } from "@/lib/drive";
 import { bank, farBank, mass, rng, skyline, wisps } from "./textures";
 import { paneRect, tower, type TowerSpec } from "./tower";
@@ -30,7 +29,7 @@ const W = 1920;
 const H = 1080;
 /** Length of the story in "beats"; the track is DUR * BEAT_VH of scroll. */
 const DUR = 40;
-const BEAT_VH = 16;
+const BEAT_VH = 11;
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const seg = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
@@ -221,9 +220,21 @@ export function Story() {
     measure();
     window.addEventListener("resize", measure);
 
+    // Only what changed is written: most elements sit still for most of the story, and rewriting every style on
+    // every frame kept the browser restyling the whole scene.
+    // Keyed by the element itself, so one that mounts later (once its texture is painted) still gets every style.
+    const written = new WeakMap<Element, Map<string, string>>();
     const set = (k: string, css: Partial<CSSStyleDeclaration>) => {
       const n = e[k];
-      if (n) Object.assign((n as HTMLElement).style, css);
+      if (!n) return;
+      let mine = written.get(n);
+      if (!mine) written.set(n, (mine = new Map()));
+      const style = (n as HTMLElement).style as unknown as Record<string, string>;
+      for (const [prop, value] of Object.entries(css) as [string, string][]) {
+        if (mine.get(prop) === value) continue;
+        mine.set(prop, value);
+        style[prop] = value;
+      }
     };
     const op = (k: string, v: number) => set(k, { opacity: v.toFixed(3) });
 
@@ -330,7 +341,7 @@ export function Story() {
       FILES.forEach(([, bytes], i) => {
         const ts = 11.65 + i * 0.35;
         const k = eo(seg(t, ts - 0.1, ts + 0.25));
-        set(`sealName${i}`, { opacity: (1 - k).toFixed(3), transform: `translateY(${(-10 * k).toFixed(1)}px)`, filter: `blur(${(3 * k).toFixed(1)}px)` });
+        set(`sealName${i}`, { opacity: (1 - k).toFixed(3), transform: `translateY(${(-10 * k).toFixed(1)}px)`, });
         set(`sealCipher${i}`, { opacity: k.toFixed(3), transform: `translateY(${(10 * (1 - k)).toFixed(1)}px)` });
         op(`sealLock${i}`, k);
         set(`sealPad${i}`, { transform: `scaleX(${k.toFixed(3)})` });
@@ -408,7 +419,7 @@ export function Story() {
         const k = eo(seg(t, 20.9 + i * 0.08, 21.35 + i * 0.08));
         set(`pRow${i}`, { opacity: k.toFixed(3), transform: `translateY(${lerp(16, 0, k).toFixed(1)}px)` });
         const fz = eio(seg(t, 22.0 + i * 0.04, 22.35 + i * 0.04));
-        set(`pName${i}`, { opacity: (1 - 0.9 * fz).toFixed(3), filter: `blur(${(6 * fz).toFixed(1)}px)` });
+        set(`pName${i}`, { opacity: (1 - 0.9 * fz).toFixed(3) });
         set(`pFrost${i}`, { opacity: fz.toFixed(3), transform: `scaleX(${lerp(0.55, 1, fz).toFixed(3)})` });
         op(`pDot${i}`, eo(seg(t, 22.3, 22.5)));
       });
@@ -480,12 +491,20 @@ export function Story() {
 
     // Wheel and trackpad scrolling is smoothed by Lenis. Touch keeps the phone's own scrolling, so the loop below
     // eases toward it instead.
-    const lenis = reduce ? null : new Lenis({ autoRaf: false, lerp: 0.09 });
+    const lenis = reduce ? null : new Lenis({ autoRaf: false, lerp: 0.14 });
     let touch = false;
     const onTouch = () => (touch = true);
     const onWheel = () => (touch = false);
     window.addEventListener("touchstart", onTouch, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: true });
+
+    // The track's scroll length, measured on resize rather than read from layout on every frame.
+    let span = 1;
+    const measureTrack = () => {
+      if (track.current) span = Math.max(1, track.current.offsetHeight - window.innerHeight);
+    };
+    measureTrack();
+    window.addEventListener("resize", measureTrack);
 
     let raf = 0;
     let cur = -1;
@@ -495,7 +514,6 @@ export function Story() {
       lenis?.raf(now);
       const tr = track.current;
       if (tr) {
-        const span = Math.max(1, tr.offsetHeight - window.innerHeight);
         const target = clamp01(-tr.getBoundingClientRect().top / span);
         const dt = Math.min(0.1, (now - last) / 1000);
         cur = cur < 0 || reduce || (lenis && !touch) ? target : cur + (target - cur) * (1 - Math.exp(-dt * 7));
@@ -511,6 +529,7 @@ export function Story() {
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", measureTrack);
       window.removeEventListener("touchstart", onTouch);
       window.removeEventListener("wheel", onWheel);
       lenis?.destroy();
@@ -616,7 +635,7 @@ export function Story() {
                 {crowd.map((c, i) => (
                   <div key={i} ref={reg(`tk${i}`)} className="story-ticket" style={{ width: c.w, fontSize: c.w / 10 }}>
                     <span className="story-ticket-head">
-                      <HavenMark size={c.w * 0.09} /> CLAIM TICKET
+                      <HavenLine size={c.w * 0.09} /> CLAIM TICKET
                     </span>
                     <span ref={reg(`tkl${i}`)} className="story-ticket-label">
                       {c.name}
@@ -626,7 +645,7 @@ export function Story() {
                 ))}
                 <div ref={reg("tkOurs")} className="story-ticket" style={{ width: 340, fontSize: 34 }}>
                   <span className="story-ticket-head">
-                    <HavenMark size={30} /> CLAIM TICKET
+                    <HavenLine size={30} /> CLAIM TICKET
                   </span>
                   <span ref={reg("oursLabel")} className="story-ticket-label">
                     0x
@@ -728,7 +747,7 @@ export function Story() {
               </div>
               <div className="story-seal">
                 <p className="story-seal-head">
-                  <HavenMark size={22} /> Series A data room
+                  <HavenLine size={22} /> Series A data room
                   <span className="story-seal-where">
                     <span ref={reg("sealHeadMine")}>on your device</span>
                     <span ref={reg("sealHeadSent")} style={{ opacity: 0 }}>
@@ -779,7 +798,7 @@ export function Story() {
                 <div ref={reg("ticketMain")} className="story-claim-half">
                   <div className="story-claim-main">
                     <p className="story-claim-head">
-                      <HavenMark size={24} /> Claim ticket
+                      <HavenLine size={24} /> Claim ticket
                     </p>
                     <p className="story-claim-label">Share with</p>
                     <p className="story-claim-name">
@@ -902,8 +921,8 @@ export function Story() {
                     </span>
                   </FxLabel>
                 </Link>
-                <Link href="#how" className="btn-action fx inline-flex items-center rounded-full px-6 py-3.5 text-[17px] font-semibold">
-                  <FxLabel>See how it works</FxLabel>
+                <Link href="#privacy" className="btn-action fx inline-flex items-center rounded-full px-6 py-3.5 text-[17px] font-semibold">
+                  <FxLabel>What stays private</FxLabel>
                 </Link>
               </div>
             </section>
@@ -911,9 +930,8 @@ export function Story() {
         </div>
         {/* After the story: the essentials, compact, on the same page. */}
         <main className="story-info">
-          <Steps />
-          <Tracks />
           <Privacy />
+          <Networks />
           <Faq />
         </main>
       </PullUpFooter>
@@ -937,15 +955,14 @@ function StoryNav({ cta }: { cta: { href: string; label: string } }) {
         className={`nav-bar pointer-events-auto mx-auto flex items-center justify-between gap-4 rounded-full px-4 py-2.5 sm:px-5 ${floating ? "max-w-5xl" : "max-w-[calc(100%-1rem)]"}`}
       >
         <Link href="/" aria-label="Haven home">
-          <HavenLogo tone={floating ? "dark" : "light"} size={32} line />
+          <HavenLogo tone={floating ? "dark" : "light"} size={32} />
         </Link>
         <nav aria-label="Pages" className="hidden md:block">
           <ul className="flex items-center gap-1">
             {(
               [
-                ["How it works", "#how"],
-                ["Tracks", "#tracks"],
                 ["Privacy", "#privacy"],
+                ["Networks", "#networks"],
                 ["FAQ", "#faq"],
               ] as const
             ).map(([label, href]) => (

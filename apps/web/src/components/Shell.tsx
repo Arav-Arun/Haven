@@ -5,7 +5,7 @@ import { DoorClosed, HardDrive, Inbox, ReceiptText, Settings, UsersRound } from 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
-import { PERSONA, useDrive } from "@/lib/drive";
+import { useDrive } from "@/lib/drive";
 import { useSignOut } from "@/lib/signout";
 import { BackButton } from "./BackButton";
 import { NetworkBadge } from "./NetworkBadge";
@@ -65,29 +65,6 @@ function ShellBack() {
   return <BackButton fallback={fallback} className="mb-4" />;
 }
 
-/** Shown on every screen while a "Try it" persona is active, so no one mistakes whose keys are in use. */
-function PersonaBar() {
-  const { profile, setProfile, identity } = useDrive();
-  if (profile === "me") return null;
-  const other = profile === "founder" ? "investor" : "founder";
-  return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-ink px-4 py-2.5 text-sm text-white shadow-[0_14px_30px_-18px_rgb(13_27_51/0.6)]">
-      <span>
-        Try it: you&apos;re the {PERSONA[profile].name}
-        {identity?.ensName ? ` (${identity.ensName})` : ""}.
-      </span>
-      <span className="flex gap-3">
-        <button className="underline" onClick={() => setProfile(other)}>
-          Switch to the {PERSONA[other].name}
-        </button>
-        <button className="underline" onClick={() => setProfile("me")}>
-          Leave
-        </button>
-      </span>
-    </div>
-  );
-}
-
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { identity, receipts } = useDrive();
@@ -123,7 +100,6 @@ export function Shell({ children }: { children: ReactNode }) {
       <Suspense fallback={null}>
         <ShellBack />
       </Suspense>
-      <PersonaBar />
       {children}
       <ReceiptsDrawer
         open={open}

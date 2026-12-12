@@ -1,6 +1,6 @@
 "use client";
 
-// The home page sections after the story: the four networks (and prize tracks), privacy and questions.
+// The home page sections after the story: the networks underneath, what stays private, and questions.
 // Every sentence describes what the code does today.
 
 import { ArrowUpRight, Check, Eye, EyeOff, Plus } from "lucide-react";
@@ -11,74 +11,35 @@ import { FrontClouds } from "./Sky";
 import { haven } from "@haven/core";
 import { config } from "@/lib/config";
 
-
-
-const TRACKS = [
+/** What each open network does in Haven: two plain facts each, no more. */
+const NETWORKS = [
   {
     name: "ENS",
-    prize: "Best Use of ENSv2",
     logo: "/ens.webp",
-    lead: "Every folder is its own ENSv2 registry.",
-    points: [
-      "Your name, yourname.haven.eth, points to your drive",
-      "Each folder and room is its own ENSv2 registry, made by ENS's factory",
-      "Roles from Enhanced Access Control that end on their own",
-      "An access history any app can ask about any moment",
-      "Everyone you share with gets a fresh stealth address, never their name",
-      "Data rooms are random subnames under rooms.haven.eth",
-      "A Permissioned Resolver per name holds your public key",
-      "Share with everyone under a name, like acme.eth, kept in sync",
-    ],
-    span: "lg:col-span-2 lg:row-span-2",
-    dark: true,
-    cols: true,
+    lead: "Folders are names, permissions are roles.",
+    points: ["Each folder is its own ENSv2 registry", "Access is a role that ends on the date you set"],
   },
   {
     name: "Arkiv",
-    prize: "Build on Arkiv",
     logo: "/arkive.png",
-    lead: "The records that tie it all together.",
-    points: [
-      "Sealed file entries, key copies and invitations",
-      "Entries expire with the access they serve",
-      "A signed, hash-chained public key log for every name",
-      "Every writer checked against onchain roles",
-      "Writer groups for anonymous uploads, checked by zero-knowledge proofs",
-      "Signed website releases and independent rebuilds",
-    ],
-    span: "lg:col-span-2",
-    cols: true,
+    lead: "Sealed records anyone can verify.",
+    points: ["Every write is checked against onchain roles", "A signed public key log for every name"],
   },
   {
     name: "Swarm",
-    prize: "Arkiv + Swarm bonus",
     logo: "/swarm.png",
-    lead: "Encrypted bytes, live updates, the site itself.",
-    points: [
-      "Only padded ciphertext, at fixed sizes",
-      "Referenced from sealed Arkiv entries",
-      "Doorbells for live updates, topics change hourly",
-      "Our own Bee node and postage batch",
-      "Every release stored on Swarm, with haven.eth pointing to it",
-    ],
-    span: "",
+    lead: "Encrypted bytes, nothing else.",
+    points: ["Only padded ciphertext, at fixed sizes", "Live updates through encrypted doorbells"],
   },
   {
-    name: "Ethereum Foundation",
-    prize: "Anon-RPC · CROPS",
+    name: "Anon-RPC",
     logo: "/eth.png",
-    lead: "Private lookups. Keys stay yours.",
-    points: [
-      "Lookups go through Anon-RPC, one route per address and room",
-      "Fluidkey stealth addresses for every share",
-      "Receipts flag anything that had to go direct",
-      "Signed, reproducible releases. No trackers. MIT",
-    ],
-    span: "",
+    lead: "Private lookups.",
+    points: ["One private route per address and room", "Anything that went direct is marked"],
   },
 ];
 
-/** The deployed contracts behind the ENS card, from contracts/deployments/sepolia.json, each opened on Etherscan. */
+/** The deployed contracts, from contracts/deployments/sepolia.json, each opened on Etherscan. */
 const CONTRACTS = [
   { label: "haven.eth", note: "Where every name is claimed", address: haven.appRegistry, code: false },
   { label: "rooms.haven.eth", note: "Where data rooms are made", address: haven.roomsRegistry, code: false },
@@ -88,8 +49,8 @@ const CONTRACTS = [
 function OnChain() {
   if (!CONTRACTS.length) return null;
   return (
-    <div className="mt-auto pt-8">
-      <p className="text-[14px] font-medium text-white/75">Live on Sepolia. Check it yourself.</p>
+    <div className="mx-auto mt-10 max-w-3xl">
+      <p className="text-center text-[14px] font-medium text-[#0d1b33]/60">Live on Sepolia. Check it yourself.</p>
       <ul className="mt-3 grid gap-2 sm:grid-cols-3">
         {CONTRACTS.map((c) => (
           <li key={c.label}>
@@ -97,14 +58,14 @@ function OnChain() {
               href={`${config.explorerUrl}/address/${c.address}${c.code ? "#code" : ""}`}
               target="_blank"
               rel="noreferrer noopener"
-              className="group flex h-full flex-col rounded-2xl bg-white/12 p-4 ring-1 ring-white/20 transition-colors hover:bg-white/20"
+              className="group flex h-full flex-col rounded-2xl bg-white p-4 text-[#0d1b33] ring-1 ring-[#0d1b33]/8 transition-colors hover:ring-[#1f4fd1]/40"
             >
               <span className="flex items-center justify-between gap-2 font-semibold">
                 {c.label}
                 <ArrowUpRight size={16} className="opacity-70 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
               </span>
-              <span className="mt-1 text-[13px] text-white/70">{c.note}</span>
-              <span className="mt-3 font-mono text-[12px] text-white/60">
+              <span className="mt-1 text-[13px] text-[#0d1b33]/60">{c.note}</span>
+              <span className="mt-3 font-mono text-[12px] text-[#0d1b33]/50">
                 {c.address.slice(0, 6)}…{c.address.slice(-4)}
               </span>
             </a>
@@ -115,46 +76,43 @@ function OnChain() {
   );
 }
 
-export function Tracks() {
+export function Networks() {
   const { ref, inView } = useInView<HTMLDivElement>(0.15);
   return (
-    <section id="tracks" className="mx-auto max-w-6xl scroll-mt-28 px-5 py-24 lg:py-32">
-      <div className="mx-auto max-w-3xl text-center">
-        <h2 className="display text-5xl text-[#0d1b33] sm:text-6xl">Four open networks. One private drive.</h2>
+    <section id="networks" className="mx-auto max-w-6xl scroll-mt-28 px-5 py-20 lg:py-28">
+      <div className="mx-auto max-w-2xl text-center">
+        <h2 className="display text-5xl text-[#0d1b33] sm:text-6xl">Built on open networks.</h2>
         <p className="mt-5 text-lg leading-relaxed text-[#0d1b33]/65">
-          Haven is private file storage and sharing for anything: encrypted on your device, shared by name through addresses nobody can trace, with access that ends on its own. Each network does real work in it.
+          No Haven server holds your files, your keys or your list of members. If we disappeared, your drive wouldn&apos;t.
         </p>
       </div>
-      <div ref={ref} className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {TRACKS.map((t, i) => (
+      <div ref={ref} className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {NETWORKS.map((n, i) => (
           <article
-            key={t.name}
+            key={n.name}
             data-in={inView}
-            style={{ transitionDelay: `${i * 90}ms` }}
-            className={`reveal flex flex-col rounded-[28px] p-7 ${t.span} ${t.dark ? "bg-gradient-to-br from-[#1f4fd1] via-[#2d62e6] to-[#5b93ff] text-white shadow-[0_30px_70px_-30px_rgb(31_79_209_/_0.8)]" : "bg-white shadow-[0_18px_44px_-28px_rgb(13_27_51_/_0.4)]"}`}
+            style={{ transitionDelay: `${i * 70}ms` }}
+            className="reveal flex flex-col rounded-[24px] bg-white p-6 shadow-[0_18px_44px_-28px_rgb(13_27_51_/_0.4)]"
           >
             <div className="flex items-center gap-3">
-              <span className="flex size-12 items-center justify-center overflow-hidden rounded-2xl bg-white">
-                <Image src={t.logo} width={40} height={40} alt="" className="object-contain" />
+              <span className="flex size-10 items-center justify-center overflow-hidden rounded-xl bg-[#eef3fa]">
+                <Image src={n.logo} width={30} height={30} alt="" className="object-contain" />
               </span>
-              <div>
-                <h3 className="text-xl font-semibold tracking-[-0.02em]">{t.name}</h3>
-                <p className={`text-[14px] ${t.dark ? "text-white/75" : "text-[#1f4fd1]"}`}>{t.prize}</p>
-              </div>
+              <h3 className="text-lg font-semibold tracking-[-0.02em] text-[#0d1b33]">{n.name}</h3>
             </div>
-            <p className={`mt-6 font-semibold tracking-[-0.02em] ${t.dark ? "text-3xl leading-tight" : "text-xl"}`}>{t.lead}</p>
-            <ul className={`mt-5 flex flex-col gap-3 ${t.cols ? "sm:grid sm:grid-cols-2 sm:gap-x-6" : ""}`}>
-              {t.points.map((p) => (
-                <li key={p} className={`flex gap-2.5 text-[15px] leading-snug ${t.dark ? "text-white/90" : "text-[#0d1b33]/75"}`}>
-                  <Check size={17} className={`mt-0.5 shrink-0 ${t.dark ? "" : "text-[#1f4fd1]"}`} />
+            <p className="mt-5 text-lg font-semibold leading-snug tracking-[-0.02em] text-[#0d1b33]">{n.lead}</p>
+            <ul className="mt-4 flex flex-col gap-2.5">
+              {n.points.map((p) => (
+                <li key={p} className="flex gap-2.5 text-[15px] leading-snug text-[#0d1b33]/70">
+                  <Check size={17} className="mt-0.5 shrink-0 text-[#1f4fd1]" />
                   {p}
                 </li>
               ))}
             </ul>
-            {t.dark && <OnChain />}
           </article>
         ))}
       </div>
+      <OnChain />
     </section>
   );
 }
@@ -212,15 +170,12 @@ export function Privacy() {
   );
 }
 
-
-
 const FAQ = [
   ["Can Haven read my files?", "No. Each file is encrypted on your device with its own key before it's uploaded. Swarm stores only padded ciphertext, and our API never sees a file, a key, or who you shared with."],
-  ["What does the person I share with need?", "An ENS name with a Haven key: a name they claim in Haven, or an ENS name they already own, linked in Settings. They open what you shared in the browser, on their phone or on their phone."],
-  ["What happens when access ends?", "Their role ends onchain on the date you set, and their keys stop at that moment, so every file added afterwards is locked for them. No transaction is needed. What they already opened, they keep, as with any file you share."],
-  ["Can anyone tell who I shared with?", "No. Each person appears onchain as a new random address that only you and they can link to their name. A data room isn't linked to you at all. The Public view shows exactly what anyone can see."],
-  ["Do I need a wallet or crypto?", "No. Try it creates keys without a wallet. With a wallet you sign one message, and the gas for your name and folders is covered on the test networks."],
-  ["What if your servers go away?", "Your files and records live on Sepolia, Arkiv and Swarm, not on our servers. Every website release is signed and stored on Swarm, with haven.eth pointing to it, and the whole stack is open source (MIT), so anyone can run it."],
+  ["What does the person I share with need?", "An ENS name with a Haven key: a free name they claim in Haven, or an ENS name they already own, linked in Settings. They open what you shared in the browser, on a computer or a phone."],
+  ["What happens when access ends?", "Their role ends onchain on the date you set, and their keys stop there, so every file added afterwards is locked for them. No transaction is needed. What they already opened, they keep, as with any file you share."],
+  ["Can anyone tell who I shared with?", "No. Each person appears onchain as a new random address that only you and they can link to their name. A data room isn't linked to you at all. Every folder's Public view shows exactly what anyone can see."],
+  ["What do I need to start?", "A wallet. You sign one message, which makes your keys on this device, and Haven covers the gas for your name and folders on the test networks."],
 ] as const;
 
 export function Faq() {

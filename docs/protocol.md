@@ -1,15 +1,15 @@
 # Protocol
 
-The full design, with the reasoning, is [`plan/HAVEN_PLAN.md`](plan/HAVEN_PLAN.md). This page is the short
-reference for the code as built.
+The short reference for the code as built. [`ARCHITECTURE.md`](ARCHITECTURE.md) maps the modules and walks through
+each flow.
 
 ## Keys (`packages/core/src/keys.ts`)
-- Seed: `r ‖ s` of a wallet's signature of a fixed, domain-bound SIWE message; or 32 random bytes ("Try it").
+- Seed: `r ‖ s` of a wallet's signature of a fixed, domain-bound SIWE message; or 32 random bytes (scripts and tests).
 - From the seed: spending and viewing keys (Fluidkey kit for wallets), `K = HKDF(seed, "drive")`,
   `K_room[n] = HKDF(seed, "room/n")`. The spending public key is published as `haven.key`.
 - Later devices must derive the same `haven.key`, or sign-in stops with `KEY_MISMATCH`.
 
-## Folders (`ens.ts`, `client.ts`)
+## Folders (`ens.ts`, `client/folders.ts`)
 - A folder is a `DriveRegistry` proxy, registered as `f-<random>.<parent name>`; groups are `g-<random>`; rooms are
   `r-<random>.rooms.haven.eth` with root `K_room[n]`.
 - Roles: viewer `1<<40`, editor `+1<<44`, manager `+1<<48` and the admin bits. `grantRolesUntil` ends them on time;
@@ -81,7 +81,8 @@ reference for the code as built.
 - Upload: a proof (depth 5, fresh random scope) with message `keccak256("haven.zkupload v1", folder, sha256(body), time)`
   authorises `POST /zk/upload` with no signer; a second proof with message `keccak256("haven.zkfile v1", folder, fileId,
   version, epoch, swarmRef, keccak256(meta))` goes in a `haven.zkfile` entry relayed by `POST /zk/file`. The API checks
-  both against the current group root and accepts each nullifier once.
+  both against the current group root and accepts each nullifier once. Readers also count only the first entry per
+  nullifier, so a copied entry (through the API after a restart, or straight to Arkiv) changes nothing.
 - Read: proof valid, message from the entry's own fields, root = the group's root at the entry's creation time; then the
   file rules, never with the manager exception. The writer recognises its own entries by recomputing the nullifier.
 - Needs at least 2 writers in the group. Proving files (`apps/api/zk`, served at `/zk/*`) are checked against sha256
@@ -89,7 +90,7 @@ reference for the code as built.
 - Still visible: which member addresses joined (they hold WRITE onchain anyway), group size, timing, and the requester's
   IP to our API when the request isn't routed.
 
-## Groups and inherited subfolders (`client.ts`)
+## Groups and inherited subfolders (`client/teams.ts`, `client/inherit.ts`)
 - A group is a `g-<random>` DriveRegistry whose sealed roster lists people by ENS name. Sharing a folder with it stores
   the rule `group:<registry>` in the folder's sealed roster and makes one stealth share per person; each sync compares
   the rule's people with the group's roster (removals first: revoke, then one key refresh).

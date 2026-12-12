@@ -1,4 +1,4 @@
-// The formats apps/api accepts (HAVEN_PLAN.md section 15), shared by the client and the server so both sides
+// The formats apps/api accepts, shared by the client and the server so both sides
 // sign and check exactly the same bytes. Upload signing lives in swarm.ts.
 
 import { DriveError, type Address, type Hex } from "@haven/types";

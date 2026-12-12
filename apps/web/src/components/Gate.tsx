@@ -3,7 +3,7 @@
 import type { HavenClient } from "@haven/core";
 import type { Identity } from "@haven/types";
 import { EmptyState, FxLabel, Skeleton } from "@haven/ui";
-import { KeyRound, Plug, ShieldAlert } from "lucide-react";
+import { KeyRound, Plug } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useDrive } from "@/lib/drive";

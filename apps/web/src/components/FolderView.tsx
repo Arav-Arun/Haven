@@ -462,7 +462,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
           )}
         </Dialog>
       )}
-      {proofOf && <ProofDialog client={client} file={proofOf} onClose={() => setProofOf(null)} />}
+      {proofOf && <ProofDialog file={proofOf} onClose={() => setProofOf(null)} />}
       {versionsOf && <VersionsDialog client={client} file={versionsOf} onClose={() => setVersionsOf(null)} />}
       {linkFor && <LinkDialog client={client} file={linkFor} onClose={() => setLinkFor(null)} />}
       {deleting && (

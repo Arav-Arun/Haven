@@ -1,4 +1,4 @@
-// apps/api (PLAN_A.md step A5; HAVEN_PLAN.md section 15). A small relayer:
+// apps/api. A small relayer:
 //   POST /claim       deploy the user's resolver (haven.key) and drive root, register <label>.haven.eth
 //   POST /room        proof-of-work, then deploy a room registry for K_room and register r-<random>.rooms.haven.eth
 //   POST /drip        Sepolia ETH + tGLM to K or K_room only, sent in batches
@@ -89,12 +89,11 @@ import {
   sendTxs,
   type PlannedTx,
 } from "@haven/core";
-
-const lower = (a: string) => a.toLowerCase();
 import { DriveError, type Address, type Hex } from "@haven/types";
 import { readFile } from "node:fs/promises";
 
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import {
   createPublicClient,
@@ -114,6 +113,8 @@ import { normalize } from "viem/ens";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
+const lower = (a: string) => a.toLowerCase();
+
 export interface ApiEnv {
   SEPOLIA_RPC_URL: string;
   /** Optional: providers for eth_getLogs (comma-separated), when SEPOLIA_RPC_URL caps their block range. */
@@ -121,6 +122,8 @@ export interface ApiEnv {
   RELAYER_PRIVATE_KEY: Hex;
   ARKIV_RPC_URL: string;
   ARKIV_ACCESS_KEY: string;
+  /** Optional: where /arkiv-rpc goes when the keyed endpoint refuses (an access key's quota runs out), e.g. the public one. */
+  ARKIV_FALLBACK_RPC_URL: string;
   BEE_URL: string;
   POSTAGE_BATCH_ID: string;
   ROOM_POW_DIFFICULTY: number;
@@ -146,6 +149,7 @@ export function readEnv(source: Record<string, string | undefined>): ApiEnv {
     RELAYER_PRIVATE_KEY: key as Hex,
     ARKIV_RPC_URL: need("ARKIV_RPC_URL"),
     ARKIV_ACCESS_KEY: need("ARKIV_ACCESS_KEY"),
+    ARKIV_FALLBACK_RPC_URL: source.ARKIV_FALLBACK_RPC_URL ?? "",
     BEE_URL: need("BEE_URL"),
     // Empty while a new Bee node is still syncing: everything else works, and uploads say storage isn't ready yet.
     POSTAGE_BATCH_ID: source.POSTAGE_BATCH_ID ?? "",
@@ -158,7 +162,6 @@ export function readEnv(source: Record<string, string | undefined>): ApiEnv {
   };
 }
 
-/** The JSON-RPC methods the client's Arkiv reads and writes use. Anything else is refused. */
 /**
  * What browsers may ask Sepolia through /sepolia-rpc: reads, gas estimates and sending already-signed transactions.
  * The API's own provider answers, so a busy free public RPC can't stall everyone.
@@ -184,6 +187,7 @@ export const SEPOLIA_METHODS = new Set([
   "eth_sendRawTransaction",
 ]);
 
+/** The JSON-RPC methods the client's Arkiv reads and writes use. Anything else is refused. */
 export const ARKIV_METHODS = new Set([
   "arkiv_query",
   "arkiv_getEntity",
@@ -229,8 +233,14 @@ const LIMITS = {
 /** In-memory counters that reset on their own: the only state the API keeps. */
 class Counters {
   private readonly map = new Map<string, { n: number; resetAt: number }>();
+  private nextPrune = 0;
   hit(key: string, amount: number, limit: number, windowSeconds: number): boolean {
     const t = Math.floor(Date.now() / 1000);
+    // Every new address gets a counter; without this, a day of fresh keys would keep them all in memory forever.
+    if (t >= this.nextPrune) {
+      for (const [k, c] of this.map) if (c.resetAt <= t) this.map.delete(k);
+      this.nextPrune = t + 60;
+    }
     const c = this.map.get(key);
     if (!c || c.resetAt <= t) {
       this.map.set(key, { n: amount, resetAt: t + windowSeconds });
@@ -463,7 +473,7 @@ export function createApi(env: ApiEnv) {
         if (mine) return c.json<ClaimResponse>(mine);
         throw new DriveError("NAME_TAKEN");
       }
-      if (!counters.hit(`claim:${r.driveKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one name per key per day");
+      if (!counters.hit(`claim:${driveKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one name per key per day");
       if (!counters.hit("claims", 1, LIMITS.claimsPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
       const job = remember(
         claimJobs,
@@ -515,7 +525,7 @@ export function createApi(env: ApiEnv) {
       const roomKey = getAddress(r.roomKey);
       const running = roomJobs.get(roomKey);
       if (running) return c.json<RoomResponse>(await running);
-      if (!counters.hit(`room:${r.roomKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one room per key");
+      if (!counters.hit(`room:${roomKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one room per key");
       if (!counters.hit("rooms", 1, LIMITS.roomsPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
       // The room's key needs Arkiv gas for its first records: send it now, alongside the Sepolia transaction, so it
       // has usually arrived by the time the room exists (the app then skips waiting for a drip).
@@ -601,7 +611,10 @@ export function createApi(env: ApiEnv) {
       if (calls.length === 0 || calls.length > 50 || calls.some((x) => !x?.method || !ARKIV_METHODS.has(x.method))) {
         throw new DriveError("NOT_AUTHORIZED", "method not allowed");
       }
-      const upstream = await fetch(arkivUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const ask = (url: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      let upstream = await ask(arkivUrl);
+      // An exhausted access key answers 429 to everything; the fallback keeps the app readable until the key is renewed.
+      if (upstream.status === 429 && env.ARKIV_FALLBACK_RPC_URL) upstream = await ask(env.ARKIV_FALLBACK_RPC_URL);
       return new Response(upstream.body, { status: upstream.status, headers: { "content-type": "application/json" } });
     } catch (e) {
       return fail(c, e);
@@ -613,7 +626,12 @@ export function createApi(env: ApiEnv) {
   const bytes = async (c: Context, method: "GET" | "HEAD") => {
     const ref = c.req.param("ref") ?? "";
     if (!/^[0-9a-f]{64}([0-9a-f]{64})?$/i.test(ref)) return c.json({ error: { code: "NOT_FOUND", message: "not a Swarm reference" } }, 404);
-    const upstream = await fetch(`${env.BEE_URL.replace(/\/+$/, "")}/bytes/${ref}`, { method });
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${env.BEE_URL.replace(/\/+$/, "")}/bytes/${ref}`, { method, signal: AbortSignal.timeout(60_000) });
+    } catch {
+      return fail(c, new DriveError("NETWORK", "the storage node didn't answer"));
+    }
     const headers = new Headers({ "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" });
     const length = upstream.headers.get("content-length");
     if (length) headers.set("content-length", length);
@@ -626,11 +644,12 @@ export function createApi(env: ApiEnv) {
     if (!env.POSTAGE_BATCH_ID) throw new DriveError("NETWORK", "File storage is still being set up. Try uploading again in a few minutes.");
   };
 
-  app.post("/upload", async (c) => {
+  // Uploads stop being read past the largest padded file, whether or not the request declared its length.
+  const uploadLimit = bodyLimit({ maxSize: MAX_UPLOAD_BYTES, onError: (c) => fail(c, new DriveError("TOO_LARGE", "upload too large")) });
+
+  app.post("/upload", uploadLimit, async (c) => {
     try {
       storageReady();
-      const declared = Number(c.req.header("content-length") ?? "0");
-      if (declared > MAX_UPLOAD_BYTES) throw new DriveError("TOO_LARGE");
       const body = new Uint8Array(await c.req.arrayBuffer());
       const auth = await verifyUpload(c.req.raw.headers, body);
       const t = Number((await sepoliaClient.getBlock()).timestamp);
@@ -647,7 +666,8 @@ export function createApi(env: ApiEnv) {
   });
 
   // ---------------- add-on Z1: anonymous writes. A proof counts only against the folder's writer group right now (the
-  // same group every reader rebuilds), and each nullifier is accepted once, so a proof can't be replayed.
+  // same group every reader rebuilds), and each nullifier is accepted once here. Readers also count only the first
+  // entry per nullifier (zk.checkZkFiles), so a replay, through this API after a restart or straight to Arkiv, changes nothing.
   const nullifiers = new Map<string, number>();
   const spend = (proof: SemaphoreProof) => {
     const t = Math.floor(Date.now() / 1000);
@@ -688,11 +708,9 @@ export function createApi(env: ApiEnv) {
     }
   });
 
-  app.post("/zk/upload", async (c) => {
+  app.post("/zk/upload", uploadLimit, async (c) => {
     try {
       storageReady();
-      const declared = Number(c.req.header("content-length") ?? "0");
-      if (declared > MAX_UPLOAD_BYTES) throw new DriveError("TOO_LARGE");
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { folder, proof } = readZkUpload(c.req.raw.headers, body);
       await checkGroupProof(folder, proof);

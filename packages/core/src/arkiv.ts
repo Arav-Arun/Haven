@@ -1,4 +1,4 @@
-// Arkiv (HAVEN_PLAN.md section 10): the eight haven.* schemas, writers, paged queries, renewals and the native
+// Arkiv: the eight haven.* schemas, writers, paged queries, renewals and the native
 // tGLM transfer that funds a stealth editor.
 //
 // Every entity is created READ-ONLY, so its attributes are exactly what its creator wrote at $createdAt; the validator

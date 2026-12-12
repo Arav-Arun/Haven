@@ -13,7 +13,7 @@ function commit(): string {
   }
 }
 
-// Static export: the same build runs on Vercel and from Swarm (HAVEN_PLAN.md section 14).
+// Static export: the same build runs on Vercel and from Swarm.
 const config: NextConfig = {
   output: "export",
   // Each page is written as route/index.html, which Swarm serves without any rewrite rules.

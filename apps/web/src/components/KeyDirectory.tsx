@@ -4,7 +4,7 @@ import type { DeviceInfo } from "@haven/core";
 import { Button, ErrorNote, FingerprintWords, Skeleton, formatAgo, formatDate, inputClass } from "@haven/ui";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAccount, useSignTypedData } from "wagmi";
 import { useDrive, useLoad } from "@/lib/drive";
 

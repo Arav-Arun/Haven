@@ -1,4 +1,4 @@
-// Epoch keys by key regression (HAVEN_PLAN.md section 7).
+// Epoch keys by key regression.
 //
 // Each folder version v has a random secret FS_v, a start time t0 and an epoch length L.
 //   E[N]   = HKDF(FS_v, "chain")
@@ -51,7 +51,50 @@ export function deriveEpochKey(held: EpochKey, i: number): Uint8Array {
   return key;
 }
 
-/** The key managers seal the roster with (HAVEN_PLAN.md section 7, "Member key"). */
+/** How far apart EpochKeyChain keeps the keys it passes. */
+const CHECKPOINT_EVERY = 256;
+
+/**
+ * Derives many epoch keys from one held key without walking the chain again for each one.
+ *
+ * Walking down from E[j] to E[i] costs j − i hashes. A manager holds E[N] (N = 8,760), so opening a folder with one
+ * file per hour used to cost thousands of hashes per file, every time the folder was read. This keeps every 256th
+ * key it passes on the way down, and starts each later walk from the nearest kept key at or above the one asked for.
+ * After the first walk, any key costs at most 256 hashes. It never computes a key above the held one.
+ */
+export class EpochKeyChain {
+  private readonly known = new Map<number, Uint8Array>();
+
+  constructor(private readonly held: EpochKey) {
+    this.known.set(held.index, held.key);
+  }
+
+  /** The highest epoch this chain can open. */
+  get index(): number {
+    return this.held.index;
+  }
+
+  /** E[i], for i ≤ the held index. Same rules and errors as deriveEpochKey. */
+  key(i: number): Uint8Array {
+    if (!Number.isInteger(i) || i < 0 || i > EPOCHS) throw new RangeError(`epoch index out of range: ${i}`);
+    if (i > this.held.index) {
+      throw new DriveError("NOT_AUTHORIZED", `epoch ${i} is after your access ended (epoch ${this.held.index})`);
+    }
+    const hit = this.known.get(i);
+    if (hit) return hit;
+    let from = this.held.index;
+    for (const n of this.known.keys()) if (n >= i && n < from) from = n;
+    let key = this.known.get(from)!;
+    for (let n = from; n > i; n--) {
+      key = sha256(key);
+      if ((n - 1) % CHECKPOINT_EVERY === 0) this.known.set(n - 1, key);
+    }
+    this.known.set(i, key);
+    return key;
+  }
+}
+
+/** The key managers seal the roster with. */
 export function rosterKey(folderSecret: Uint8Array): Uint8Array {
   return hkdf(folderSecret, "managers");
 }
@@ -63,10 +106,6 @@ export function epochAt(schedule: EpochSchedule, t: Timestamp): number {
   assertSchedule(schedule);
   if (t < schedule.t0) throw new RangeError(`time ${t} is before the version started (${schedule.t0})`);
   return Math.floor((t - schedule.t0) / schedule.epochSeconds);
-}
-
-export function epochStart(schedule: EpochSchedule, i: number): Timestamp {
-  return schedule.t0 + i * schedule.epochSeconds;
 }
 
 /** Exclusive end of epoch i. */

@@ -7,10 +7,6 @@ import { formatAgo } from "./format";
 import { Button, ErrorNote } from "./primitives";
 import { Tag, Ticket } from "./Ticket";
 
-/**
- * Everyone with access to a folder, as tickets. Removing someone refreshes the keys for this folder and its
- * subfolders, so the files added after that are locked for them.
- */
 /** Add-on F2: a "share with everyone under acme.eth" rule (core's SubtreeRule, structurally). */
 export interface TeamRuleView {
   parent: string;
@@ -79,6 +75,10 @@ function TeamRules({
   );
 }
 
+/**
+ * Everyone with access to a folder, as tickets. Removing someone refreshes the keys for this folder and its
+ * subfolders, so the files added after that are locked for them.
+ */
 export function MembersPanel({
   members,
   now,

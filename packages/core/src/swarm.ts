@@ -1,9 +1,9 @@
-// Swarm (HAVEN_PLAN.md section 11). Only padded ciphertext ever leaves the device.
+// Swarm. Only padded ciphertext ever leaves the device.
 //   upload:   device → apps/api POST /upload, signed by a key with WRITE on the folder → Bee → reference
 //   download: Bee GET /bytes/<ref>, through Anon-RPC when the worker forwards any HTTPS request, otherwise direct,
 //             and then the receipt says so ("direct" route).
 //   folder:   "download whole folder" fetches every file, so the node can't tell which one you wanted.
-// The signed-upload format lives here so the API (step A5) verifies exactly what the client signs.
+// The signed-upload format lives here so the API verifies exactly what the client signs.
 
 import { DriveError, type AnonFetch, type Address, type Hex } from "@haven/types";
 import { getAddress, isAddress, isHex, type LocalAccount, recoverMessageAddress, toHex } from "viem";

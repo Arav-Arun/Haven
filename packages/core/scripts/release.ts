@@ -4,9 +4,11 @@
 //   pnpm --filter @haven/core release publish <version>   site + manifest to Swarm, haven.release on Arkiv, haven.eth contenthash
 //   pnpm --filter @haven/core release revoke <rootHash>   haven.unrelease (verifiers then treat that build as bad)
 //   pnpm --filter @haven/core release rebuild <rootHash>  rebuild yourself first; posts haven.rebuild {matched} from your own key
+//   pnpm --filter @haven/core release verify <site URL>   anyone: does that site serve a signed, unrevoked release?
 //
 // Env (repo-root .env, then apps/api/.env): SEPOLIA_RPC_URL, DEPLOYER_PRIVATE_KEY (owns haven.eth), RELEASE_PRIVATE_KEY
 // (R, needs tGLM), ARKIV_RPC_URL, ARKIV_ACCESS_KEY, BEE_URL, POSTAGE_BATCH_ID; REBUILDER_PRIVATE_KEY for `rebuild`.
+// `verify` needs no key at all: ARKIV_RPC_URL, a Swarm gateway as BEE_URL, and RELEASE_SIGNER (R's address).
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -14,30 +16,40 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Address, Hex, ReceiptStep } from "@haven/types";
-import { concatBytes, createPublicClient, createWalletClient, encodeFunctionData, http, isAddressEqual, isHex, parseAbi, zeroAddress } from "viem";
+import { concatBytes, createPublicClient, createWalletClient, encodeFunctionData, getAddress, http, isAddressEqual, isHex, parseAbi, zeroAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
 import {
+  arkivReader,
   arkivWriter,
   buildManifest,
   canonicalJson,
+  compareWithManifest,
   deployProxy,
   dnsEncode,
   driveRegistryAbi,
   ensv2,
   labelId,
+  listRebuilds,
+  listReleases,
+  listUnreleases,
+  manifestMatches,
+  matchingRebuilds,
   passthroughAnon,
   rebuildOp,
   releaseOp,
   releaseTypedData,
   rootHashOf,
   sendTx,
+  sha256Hex,
+  trustedReleases,
   unreleaseOp,
   unreleaseTypedData,
   utf8,
   writeEntities,
   type SepoliaWriter,
+  type VerificationResult,
 } from "../src/index";
 import { ALL_ROLES, RESOLVER_UPGRADE_ROLES } from "../src/naming";
 
@@ -48,7 +60,8 @@ for (const file of [resolve(root, ".env"), resolve(root, "apps/api/.env")]) {
   if (!existsSync(file)) continue;
   for (const line of readFileSync(file, "utf8").split("\n")) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (m && m[2] !== "" && !process.env[m[1]!]) process.env[m[1]!] = m[2]!.replace(/^["']|["']$/g, "");
+    // A variable set in the shell wins, even when set to "" (e.g. ARKIV_ACCESS_KEY= to use the public endpoint).
+    if (m && m[2] !== "" && !(m[1]! in process.env)) process.env[m[1]!] = m[2]!.replace(/^["']|["']$/g, "");
   }
 }
 function env(name: string): string {
@@ -159,7 +172,7 @@ function swarmContenthash(reference: string): Hex {
 
 const resolverAbi = parseAbi([
   "function initialize((address account, uint256 roleBitmap)[] grants, bytes[] calls)",
-  // The live deployment keys records by DNS-encoded name (FEEDBACK-ENS.md, point 2).
+  // The live deployment keys records by DNS-encoded name.
   "function setContenthash(bytes name, bytes hash)",
 ]);
 
@@ -194,6 +207,48 @@ const log = (s: ReceiptStep) => {
   if (s.kind === "sepolia-tx" || s.kind === "arkiv-tx") console.log(`  ${s.ok ? "ok" : "FAILED"}  ${s.label}  ${s.explorerUrl}`);
 };
 
+// ---------------------------------------------------------------- verifying a live site
+
+/**
+ * Checks a deployed site against the releases R signed on Arkiv, newest first: the release's manifest is fetched from
+ * Swarm and must hash to the signed root hash, then every file it lists is fetched from the site and hashed. The first
+ * release whose files all match is "verified". Nothing here needs a key or trusts the site, the API or Haven.
+ */
+async function verifySite(siteUrl: string, releaseSigner: Address): Promise<VerificationResult> {
+  const reader = arkivReader({ rpcUrl: env("ARKIV_RPC_URL"), accessKey: process.env.ARKIV_ACCESS_KEY ?? "", anon: passthroughAnon() });
+  const [releases, unreleases] = await Promise.all([listReleases(reader), listUnreleases(reader)]);
+  const trusted = await trustedReleases(releases.records, unreleases.records, releaseSigner);
+  if (!trusted.length) return { status: "unknown", detail: `no unrevoked release signed by ${releaseSigner}` };
+  const site = siteUrl.replace(/\/+$/, "");
+  const gateway = env("BEE_URL").replace(/\/+$/, "");
+  let closest: VerificationResult | null = null;
+  for (const release of trusted) {
+    const res = await fetch(`${gateway}/bytes/${release.manifestSwarmRef.slice(2)}`);
+    const manifest = res.ok ? manifestMatches(new Uint8Array(await res.arrayBuffer()), release.rootHash) : null;
+    if (!manifest) continue; // unreachable, or not the manifest R signed: this release can't vouch for anything
+    const loaded = new Map<string, string | null>();
+    for (const path of Object.keys(manifest.files)) {
+      // Hash what the site serves, whatever the status: error pages like 404.html come back as 404 by design, and a
+      // missing or altered file can't hash to the signed value anyway.
+      const file = await fetch(`${site}/${path}`).catch(() => null);
+      loaded.set(path, file ? sha256Hex(new Uint8Array(await file.arrayBuffer())) : null);
+    }
+    const mismatchedFiles = compareWithManifest(loaded, manifest);
+    const result: VerificationResult = {
+      status: mismatchedFiles.length ? "mismatch" : "verified",
+      version: release.version,
+      gitCommit: release.gitCommit,
+      rootHash: release.rootHash,
+      rebuilds: matchingRebuilds((await listRebuilds(reader, release.rootHash)).records, releaseSigner),
+      siteSwarmRef: release.siteSwarmRef,
+      ...(mismatchedFiles.length ? { mismatchedFiles } : {}),
+    };
+    if (!mismatchedFiles.length) return result;
+    if (!closest || mismatchedFiles.length < closest.mismatchedFiles!.length) closest = result;
+  }
+  return closest ?? { status: "unknown", detail: "no signed release's manifest could be fetched from Swarm" };
+}
+
 // ---------------------------------------------------------------- commands
 
 const [command, arg] = process.argv.slice(2);
@@ -223,7 +278,7 @@ if (command === "manifest") {
   const release = { version: arg, rootHash, gitCommit: m.gitCommit, manifestSwarmRef: `0x${manifestRef}` as Hex, siteSwarmRef: siteRef };
   const sig = await R.signTypedData(releaseTypedData(release));
   const { keys } = await writeEntities(arkiv(key("RELEASE_PRIVATE_KEY")), [releaseOp({ ...release, sig })], "haven.release", log);
-  console.log(`4. haven.release ${keys[0]} signed by R = ${R.address} (set WXT_RELEASE_SIGNER to this)`);
+  console.log(`4. haven.release ${keys[0]} signed by R = ${R.address} (verifiers pass this as RELEASE_SIGNER)`);
   await setContenthash(swarmContenthash(siteRef), log);
   console.log(`5. haven.eth contenthash → ${siteRef}`);
 } else if (command === "revoke") {
@@ -240,7 +295,10 @@ if (command === "manifest") {
   console.log(`your build: ${mine} → ${matched ? "MATCHES" : "differs"}`);
   const { keys } = await writeEntities(arkiv(key("REBUILDER_PRIVATE_KEY")), [rebuildOp({ rootHash: arg, matched })], "haven.rebuild", log);
   console.log(`haven.rebuild ${keys[0]}`);
+} else if (command === "verify") {
+  if (!arg) throw new Error("usage: RELEASE_SIGNER=<R's address> release verify <site URL>");
+  console.log(JSON.stringify(await verifySite(arg, getAddress(env("RELEASE_SIGNER"))), null, 2));
 } else {
-  console.log("usage: release manifest | publish <version> | revoke <rootHash> | rebuild <rootHash>");
+  console.log("usage: release manifest | publish <version> | revoke <rootHash> | rebuild <rootHash> | verify <site URL>");
   process.exit(1);
 }

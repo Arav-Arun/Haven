@@ -1,4 +1,4 @@
-// The read rules (HAVEN_PLAN.md section 7, "Rules for writing and reading", and the table in section 10).
+// The read rules.
 // Anyone can write an Arkiv entity that a query matches, so nothing is shown until it passes here. An entity counts
 // only if:
 //   - it was created read-only (so its attributes are what was written at $createdAt);
@@ -45,7 +45,8 @@ export type HiddenReason =
   | "refresh-open" // written by a non-manager while a refresh request was open
   | "bad-rotation" // a rotation with an implausible schedule
   | "bad-proof" // an anonymous entry whose proof doesn't verify or isn't about its own fields
-  | "not-a-writer"; // an anonymous entry proved against a group that wasn't the folder's writers at the time
+  | "not-a-writer" // an anonymous entry proved against a group that wasn't the folder's writers at the time
+  | "replayed"; // an anonymous entry reusing the nullifier of an earlier one (a copied proof)
 
 export interface Hidden<R> {
   record: R;

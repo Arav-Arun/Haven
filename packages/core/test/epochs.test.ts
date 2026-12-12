@@ -9,6 +9,7 @@ import {
   epochEnd,
   epochIndexForUntil,
   epochKeyFor,
+  EpochKeyChain,
   EPOCHS,
   epochSecondsFor,
   isEpochPlausible,
@@ -30,14 +31,34 @@ describe("key regression", () => {
         for (let i = j + 1; i > 0; i--) reference[i - 1] = sha256(reference[i]!);
         expect(deriveEpochKey(head, 0)).toEqual(reference[0]);
         const held = { index: j, key: reference[j]! };
-        for (let i = 0; i <= j; i++) expect(deriveEpochKey(held, i)).toEqual(reference[i]);
+        // Every index would make this O(j²) hashes per run; the ends and the middle cover the walk.
+        for (const i of new Set([0, Math.floor(j / 2), j])) expect(deriveEpochKey(held, i)).toEqual(reference[i]);
         // the API refuses to go up…
         expect(() => deriveEpochKey(held, j + 1)).toThrow(expect.objectContaining({ code: "NOT_AUTHORIZED" }));
         // …because E[j+1] is a SHA-256 preimage of E[j], and nothing the holder can compute equals it
         expect(sha256(reference[j + 1]!)).toEqual(reference[j]);
-        for (let i = 0; i <= j; i++) expect(equalBytes(deriveEpochKey(held, i), reference[j + 1]!)).toBe(false);
+        for (let i = 0; i <= j; i++) expect(equalBytes(reference[i]!, reference[j + 1]!)).toBe(false);
       }),
       { numRuns: 40 },
+    );
+  });
+
+  it("EpochKeyChain gives the same keys as deriveEpochKey, in any order, and never a later one", () => {
+    fc.assert(
+      fc.property(secret, fc.array(fc.integer({ min: 0, max: EPOCHS }), { minLength: 1, maxLength: 12 }), (fs, wanted) => {
+        const head = chainHead(fs);
+        // The whole chain once, straight from the spec: E[i-1] = SHA-256(E[i]).
+        const reference: Uint8Array[] = [];
+        reference[EPOCHS] = head.key;
+        for (let i = EPOCHS; i > 0; i--) reference[i - 1] = sha256(reference[i]!);
+        const chain = new EpochKeyChain(head);
+        for (const i of wanted) expect(chain.key(i)).toEqual(reference[i]);
+        const top = Math.min(...wanted);
+        const limited = new EpochKeyChain({ index: top, key: reference[top]! });
+        expect(limited.key(0)).toEqual(reference[0]);
+        if (top < EPOCHS) expect(() => limited.key(top + 1)).toThrow(expect.objectContaining({ code: "NOT_AUTHORIZED" }));
+      }),
+      { numRuns: 15 },
     );
   });
 

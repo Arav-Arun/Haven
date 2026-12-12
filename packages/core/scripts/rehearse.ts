@@ -1,5 +1,5 @@
 // Dress rehearsal of the live setup on a local fork of Sepolia: starts anvil forking SEPOLIA_RPC_URL, gives the
-// deployer and relayer ETH on the fork only, then runs the bootstrap and the A1 checks against a temporary copy of
+// deployer and relayer ETH on the fork only, then runs the bootstrap against a temporary copy of
 // contracts/deployments/sepolia.json (the real file and generated.ts are never touched). Run it before the live run.
 //
 // Run: pnpm --filter @haven/core rehearse     (needs SEPOLIA_RPC_URL, ideally an archive-capable provider)
@@ -41,7 +41,7 @@ try {
     log(`- ${name.split("_")[0]!.toLowerCase()} ${address}: 10 ETH on the fork only`);
   }
   const childEnv = { ...process.env, SEPOLIA_RPC_URL: forkUrl, DEPLOYMENT_FILE: deploymentFile };
-  for (const script of ["scripts/bootstrap-sepolia.ts", "scripts/a1-checks.ts"]) {
+  for (const script of ["scripts/bootstrap-sepolia.ts"]) {
     log(`\n=== ${script} (rehearsal)`);
     // The same node with tsx loaded: spawning "pnpm" fails on Windows (it's pnpm.cmd), and pnpm may not be on PATH.
     const run = spawnSync(process.execPath, ["--import", "tsx", script], {
@@ -59,4 +59,4 @@ try {
   anvil.kill();
   rmSync(dir, { recursive: true, force: true });
 }
-log(process.exitCode ? "\nREHEARSAL: FAIL" : "\nREHEARSAL: PASS — now run `bootstrap` and `a1` for real");
+log(process.exitCode ? "\nREHEARSAL: FAIL" : "\nREHEARSAL: PASS — now run `bootstrap` for real");

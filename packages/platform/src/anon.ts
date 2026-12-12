@@ -38,8 +38,7 @@ export interface CreateAnonFetchOptions {
   workerFactory?: WorkerFactory;
 }
 
-/** A JSON-RPC provider over plain fetch. Used only to read the specifier contract. */
-/** EIP-1193 over plain fetch. `url` may list several endpoints, comma-separated: a rationed or failing one is skipped. */
+/** EIP-1193 over plain fetch, used only to read the specifier contract. `url` may list several endpoints, comma-separated: a rationed or failing one is skipped. */
 export function jsonRpcProvider(url: string) {
   let id = 0;
   const urls = url
@@ -81,13 +80,13 @@ const defaultFactory = (platform: "web" | "extension"): WorkerFactory => async (
   return new AnonRpcWorker(init as never) as unknown as HarnessWorker;
 };
 
+/** How long the worker may take to load before calls through it fail instead of waiting. */
+const START_TIMEOUT_MS = 20_000;
+
 /**
  * Returns the AnonFetch the frozen interface expects. Calls made before the worker is ready are
  * queued by the harness. If the worker fails, calls reject: they never fall back to plain fetch.
  */
-/** How long the worker may take to load before calls through it fail instead of waiting. */
-const START_TIMEOUT_MS = 20_000;
-
 export function createAnonFetch(opts: CreateAnonFetchOptions): AnonFetch {
   const listeners = new Set<(s: AnonStatus) => void>();
   const onStatus = (l: (s: AnonStatus) => void) => {

@@ -418,7 +418,17 @@ export async function checkZkFiles(
       zk: { root, nullifier: BigInt(proof.nullifier), scope: BigInt(proof.scope), writers: leaves.length },
     });
   }
-  return { valid, hidden };
+  // A proof binds its entry's fields, so anyone can copy a valid entry to Arkiv again, word for word, without going
+  // through the API. Only the first entry with a given nullifier counts; this holds whatever the API remembers.
+  const seen = new Set<bigint>();
+  const first = valid
+    .sort((x, y) => (x.createdAtBlock === y.createdAtBlock ? (x.key < y.key ? -1 : 1) : x.createdAtBlock < y.createdAtBlock ? -1 : 1))
+    .filter((v) => {
+      if (!seen.has(v.zk.nullifier)) return seen.add(v.zk.nullifier), true;
+      hidden.push({ record: v, reason: "replayed" });
+      return false;
+    });
+  return { valid: first, hidden };
 }
 
 export type { SemaphoreProof };

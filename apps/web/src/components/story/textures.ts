@@ -3,7 +3,6 @@
 // blurred); skylines are glass towers painted pane by pane. Painting happens on canvases that never reach the page.
 
 export const INK = "#0d1b33";
-export const ACTION = "#1f4fd1";
 export const PAGE = "#eef3fa";
 
 /** Seeded random numbers, so a texture looks the same on every visit. */

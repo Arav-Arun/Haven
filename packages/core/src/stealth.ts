@@ -1,4 +1,4 @@
-// Private shares: stealth member addresses and welcome notes (HAVEN_PLAN.md section 7, "Private share").
+// Private shares: stealth member addresses and welcome notes.
 //
 // Sharer, given the recipient's spending public key P (their haven.key record):
 //   e random;  S = Fluidkey generateStealthAddresses([P], e)        ← the address that gets the onchain grant

@@ -9,7 +9,7 @@ address, and access ends on the date you pick. Built on ENSv2, Arkiv, Swarm and 
 
 <p align="center">
 <a href="https://havenethglobal.xyz"><b>Open Haven</b></a> ·
-<a href="docs/DEMO.md">Demo guide</a> ·
+<a href="docs/ARCHITECTURE.md">Architecture</a> ·
 <a href="docs/protocol.md">Protocol</a> ·
 <a href="LICENSE">MIT</a>
 </p>
@@ -32,15 +32,11 @@ address, and access ends on the date you pick. Built on ENSv2, Arkiv, Swarm and 
 - **Teams and groups:** share a folder with a group of ENS names, or with every subname under a name like `acme.eth`.
 - **Anonymous uploads:** once two writers have joined, Semaphore proofs let a member upload without revealing which one.
 - **Works on phones:** installable web app; on Android, "Share to Haven" from any app.
-- **Try it without a wallet:** two fresh identities in one tab, each with a real name on Sepolia.
 
 > [!NOTE]
 > Haven runs on test networks: **Sepolia** (ENSv2), **Arkiv's Rabdi testnet** and **Swarm**. Gas for names, rooms and
 > shares is covered by the Haven API. Nothing is mocked or pre-seeded: every value on screen is read live, and every
 > transaction links to its explorer.
-
-Built at **ETHGlobal Mumbai 2026** for: **ENS** (Best use of ENSv2) · **Arkiv** (Build on Arkiv, plus the Swarm bonus) ·
-**Ethereum Foundation** (Anon-RPC, CROPS).
 
 ---
 
@@ -48,31 +44,29 @@ Built at **ETHGlobal Mumbai 2026** for: **ENS** (Best use of ENSv2) · **Arkiv**
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/home.webp" width="100%" alt="Haven home page" /><br><sub>Home</sub></td>
-    <td width="50%"><img src="docs/screenshots/tracks.webp" width="100%" alt="How Haven uses each network" /><br><sub>One drive, four networks</sub></td>
+    <td width="50%"><img src="docs/screenshots/room.webp" width="100%" alt="A room with its files and members' tickets" /><br><sub>A room: padded files, and each member's ticket with its end date</sub></td>
+    <td width="50%"><img src="docs/screenshots/share.webp" width="100%" alt="Share dialog" /><br><sub>Share by ENS name, with a role and an end date</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/signin.webp" width="100%" alt="Sign-in steps" /><br><sub>Sign in with a wallet, or try it without one</sub></td>
-    <td><img src="docs/screenshots/share.webp" width="100%" alt="Share dialog" /><br><sub>Share by ENS name, with a key check and an end date</sub></td>
+    <td width="50%"><img src="docs/screenshots/receipts.webp" width="100%" alt="Receipts drawer" /><br><sub>Receipts: every step, private or direct, with explorer links</sub></td>
+    <td width="50%"><img src="docs/screenshots/new-folder.webp" width="100%" alt="New folder dialog" /><br><sub>An unlinked room, or a folder under your name</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/ticket.webp" width="100%" alt="Room files and members" /><br><sub>A room: padded files and each member's ticket</sub></td>
-    <td><img src="docs/screenshots/receipts.webp" width="100%" alt="Receipts drawer" /><br><sub>Receipts: every step, private or direct, with explorer links</sub></td>
+    <td width="50%"><img src="docs/screenshots/folder.webp" width="100%" alt="A folder in the drive" /><br><sub>A folder: files encrypted on your device and padded to a standard size</sub></td>
+    <td width="50%"><img src="docs/screenshots/group.webp" width="100%" alt="A group" /><br><sub>Groups: share once, and access follows the members</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/recipient.webp" width="100%" alt="Recipient opening a file" /><br><sub>The recipient opens a file, decrypted on their device</sub></td>
-    <td><img src="docs/screenshots/shared.webp" width="100%" alt="Share confirmation" /><br><sub>Shared: on the chain they appear only as a new stealth address</sub></td>
+    <td width="50%"><img src="docs/screenshots/settings.webp" width="100%" alt="Settings: public key and devices" /><br><sub>Your public key's fingerprint, and every device you've signed in on</sub></td>
+    <td width="50%"><img src="docs/screenshots/network.webp" width="100%" alt="Private network settings" /><br><sub>Every lookup goes through a mixnet, and the app shows what's routed</sub></td>
   </tr>
 </table>
 
 ---
 
-## Try it
+## Use it
 
-- **Website:** [havenethglobal.xyz](https://havenethglobal.xyz). Sign in with a wallet, or press **Try it** for two
-  identities in one tab (an owner and a recipient).
+- **Website:** [havenethglobal.xyz](https://havenethglobal.xyz). Sign in with a wallet.
 - **Phone:** open the website, then Settings → **Install the app**.
-- **Demo script:** [`docs/DEMO.md`](docs/DEMO.md) walks through every feature, track by track.
 
 ---
 
@@ -93,8 +87,7 @@ Built at **ETHGlobal Mumbai 2026** for: **ENS** (Best use of ENSv2) · **Arkiv**
 ```
 
 1. **Sign in.** With a supported wallet, you sign a domain-bound message (SIWE); a new wallet signs the same message
-   twice to check its signatures are stable. Haven derives your private keys on the device. **Try it** uses local random
-   identities instead.
+   twice to check its signatures are stable. Haven derives your private keys on the device.
 2. **Get a name.** Claim `you.haven.eth` for free (the API pays the gas and keeps no role on your new resolver or
    drive root), or link an ENSv2 name you control. Haven publishes a signed public key log for sharing; claimed names
    also publish a `haven.key` resolver record.
@@ -117,11 +110,11 @@ Built at **ETHGlobal Mumbai 2026** for: **ENS** (Best use of ENSv2) · **Arkiv**
   (receipts show any failure). Team rules can also be synced by hand.
 - Removal needs a manager's client to run: access is not gone until the sync and key refresh complete.
 
-Design: [`docs/plan/HAVEN_PLAN.md`](docs/plan/HAVEN_PLAN.md). Protocol details: [`docs/protocol.md`](docs/protocol.md).
+Code walkthrough: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Protocol details: [`docs/protocol.md`](docs/protocol.md).
 
 ---
 
-## Why each track's technology is used in a new way
+## What's new in how it uses each network
 
 ### ENS: names as folders, and ENSv2 roles as file permissions
 
@@ -149,20 +142,13 @@ layer of a file system**:
 - **No hardcoded values.** Addresses come from `contracts/deployments/sepolia.json`. Everything shown is read live from
   Sepolia.
 
-Tested against the live Sepolia ENSv2 deployment with fork tests (`contracts/test/DriveRegistry.fork.t.sol`). What we
-learned about the live contracts is in [`FEEDBACK-ENS.md`](FEEDBACK-ENS.md) and [`docs/checks-a.md`](docs/checks-a.md).
+Tested against the live Sepolia ENSv2 deployment with fork tests (`contracts/test/DriveRegistry.fork.t.sol`).
 
 ### Arkiv: a public database for private data, with writes checked against ENS
 
-The Arkiv judging files are in [`arkiv/`](arkiv/):
-- [`schema.md`](arkiv/schema.md)
-- [`why-arkiv.md`](arkiv/why-arkiv.md)
-- [`how-you-use-arkiv.md`](arkiv/how-you-use-arkiv.md)
-- [`friction.md`](arkiv/friction.md)
-- [`reach.md`](arkiv/reach.md)
-- [`swarm.md`](arkiv/swarm.md)
-
-What's different about this use:
+The full Arkiv write-up is in [`arkiv/`](arkiv/): [schema](arkiv/schema.md), [why Arkiv](arkiv/why-arkiv.md),
+[how Haven uses it](arkiv/how-you-use-arkiv.md), [friction](arkiv/friction.md), [reach](arkiv/reach.md) and
+[Swarm](arkiv/swarm.md).
 
 - **Who may write is checked against ENS.** Anyone can create an entity matching a query. For folder records, Haven
   checks that the creator held the appropriate `DriveRegistry` role when the record was created; invalid writes are
@@ -174,9 +160,10 @@ What's different about this use:
 - **A public key directory keyed by ENS name** (`haven.keylog`). It's a signed, hash-chained history of each name's
   encryption key. Any app can look up a name's key, and tell a swapped key from a real change, with one Arkiv query.
 - **A signed release log** (`haven.release`, `haven.rebuild`). The release tooling can publish signed file hashes and
-  let anyone who rebuilds a commit post a matching `haven.rebuild`; an ordinary Vercel deployment is not automatically
-  a signed Swarm release.
-- **Swarm bonus.**
+  let anyone who rebuilds a commit post a matching `haven.rebuild`. `release verify <site URL>` then checks, with no
+  key, that a deployed site serves exactly the files of a signed, unrevoked release. An ordinary Vercel deployment is
+  not automatically a signed Swarm release.
+- **Swarm.**
   - **Storage:** file contents live on Swarm as padded ciphertext. Arkiv holds the public ciphertext reference and
     sealed metadata, including the file key.
   - **Live updates:** encrypted Swarm GSOC "doorbells" tell members to re-check Arkiv when configured. Polling is the
@@ -185,7 +172,7 @@ What's different about this use:
 
 Fifteen entity types in total, defined in [`packages/core/src/arkiv.ts`](packages/core/src/arkiv.ts).
 
-### Ethereum Foundation: Anon-RPC on every call, isolated per identity
+### Anon-RPC: private routing on every call, isolated per identity
 
 - **Configurable private-network routing:**
   - **Coverage:** web and the installable phone app.
@@ -202,19 +189,21 @@ Fifteen entity types in total, defined in [`packages/core/src/arkiv.ts`](package
 
 ---
 
-## CROPS
+## Trust model (CROPS)
 
-- **C:**
+Censorship resistance, open source, privacy and security, and what each depends on.
+
+- **Censorship resistance:**
   - **What we control:** the website domain (Vercel), the API relayer (free names, rooms, gas drips, uploads, the Arkiv
     pass-through and the Swarm gateway), its Bee node, and the default RPC settings.
   - **Alternatives:** self-host the API and frontend, use your own compatible ENSv2 name, gas and Bee node, or select a
     different Anon-RPC network. The release tooling can publish a Swarm copy through `haven.eth`; availability depends
     on a release having been published and the required network services remaining available.
-- **O:**
+- **Open source:**
   - **License:** MIT.
   - **Run it yourself:** contracts, core, API, website, phone app and Bee node config all build and run from
     this repo alone. You supply only your own testnet keys, RPC URL, Arkiv access key and Swarm postage batch.
-- **P:**
+- **Privacy:**
   - **RPC providers, Arkiv and Anon-RPC exits** see request contents. Private routing and isolation keys reduce the
     link between requests and the user; direct requests and network metadata may expose IP addresses or patterns.
   - **Our API** sees:
@@ -224,7 +213,7 @@ Fifteen entity types in total, defined in [`packages/core/src/arkiv.ts`](package
     - your IP only when traffic isn't routed (for example, doorbell WebSockets).
   - **Others:** Vercel sees page loads. WalletConnect's relay sees your wallet session if you use it. There are no
     analytics.
-- **S:**
+- **Security:**
   - **Keys:** derived on the device from one domain-bound signature, never sent anywhere, and stored encrypted under a
     non-extractable WebCrypto key.
   - **Files:** file contents and sensitive metadata are encrypted before upload. Arkiv also contains public fields,
@@ -233,7 +222,7 @@ Fifteen entity types in total, defined in [`packages/core/src/arkiv.ts`](package
     when published. `DriveRegistry` is unaudited. The API, RPCs, Arkiv and Swarm see public metadata and ciphertext;
     routed and direct traffic have different privacy properties.
 
-More detail on P is in "Who can link what" below.
+More detail on privacy is in "Who can link what" below.
 
 ---
 
@@ -265,7 +254,7 @@ The bootstrap:
 - gives the relayer only `ROLE_REGISTRAR` on both;
 - writes every address to `contracts/deployments/sepolia.json`.
 
-It's safe to re-run. `pnpm --filter @haven/core a1` then checks a claim, a room, mount aliasing and expiry live.
+It's safe to re-run: each step checks the chain first and skips what already exists.
 
 **2. API.**
 1. Copy `apps/api/.env.example` to `apps/api/.env` and fill it in. The relayer needs Sepolia ETH and tGLM.
@@ -287,8 +276,14 @@ Set `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` for mobile wallet links. Without it, 
 2. Set `RELEASE_PRIVATE_KEY`, `DEPLOYER_PRIVATE_KEY`, `BEE_URL` and `POSTAGE_BATCH_ID`, then run
    `pnpm --filter @haven/core release publish <version>`.
 
-This uploads the site to Swarm, writes `haven.release` on Arkiv and points `haven.eth` at the Swarm copy. Anyone can rebuild a commit and run
-`release rebuild <rootHash>`.
+This uploads the site to Swarm, writes `haven.release` on Arkiv and points `haven.eth` at the Swarm copy. Anyone can
+rebuild a commit and run `release rebuild <rootHash>`, or check a live deployment with no key at all:
+
+```bash
+RELEASE_SIGNER=0xBFc132fda5A9119dCE4C9b5bb5470255A586B50e BEE_URL=https://havenethglobal-api.fly.dev \
+ARKIV_RPC_URL=https://rpc.rabdi.db-chain.testnet.arkiv.network ARKIV_ACCESS_KEY= \
+pnpm --filter @haven/core release verify https://havenethglobal.xyz
+```
 
 **5. End to end.** With the API running and `API_URL` set, run `pnpm --filter @haven/core e2e`. Three random
 identities run the whole story:
@@ -390,7 +385,7 @@ const log = await arkiv.select().from(KeyLogSchema).where(eq("ensName", str("fou
 | `sweep` (frees an expired member's slot) | Anyone | The grant stays stored but inactive |
 | Key log entry | The user signs; the API relays | Nobody can share with that name until the app writes it (it retries on every open) |
 | Team or group sync | An owner's or manager's app | A removed name keeps access until the next sync; nothing new leaks after the refresh |
-| Arkiv writes and renewals | Writers and managers | Entries expire after about 182 days |
+| Arkiv writes and renewals | Writers; the owner's or a manager's app renews folder records and each user's app renews their key log, within 30 days of expiry | Entries expire after about 182 days |
 
 No funds move in the product beyond gas dust.
 
@@ -411,17 +406,16 @@ No funds move in the product beyond gas dust.
 | Path | What |
 |---|---|
 | `contracts/` | `DriveRegistry.sol` (Foundry: unit, fuzz, invariant and fork tests against live Sepolia ENSv2) |
-| `packages/core/` | The protocol and `createDriveClient`: keys, epochs, stealth shares, ENS, Arkiv, validator, Swarm |
+| `packages/core/` | The protocol: keys, epochs, stealth shares, ENS, Arkiv, validator, Swarm. `src/client/` is the client, one module per topic |
 | `packages/platform/` | Anon-RPC wiring, encrypted IndexedDB |
 | `packages/ui/` | Shared React components |
 | `apps/web/` | Website and installable phone app (a Next.js static export, so it also runs from Swarm) |
 | `apps/api/` | The relayer API (Hono) |
 | `infra/bee/` | A Bee node on Fly.io |
-| `arkiv/` | Arkiv judging files |
-| `docs/` | Design, protocol, and the checks each of us ran |
+| `arkiv/` | The Arkiv write-up: schema, design choices, friction and reach |
+| `docs/` | [Architecture guide](docs/ARCHITECTURE.md), [protocol reference](docs/protocol.md) and screenshots |
 
 ## Credits
 
 - **References:** ENS Drive (`github.com/krishnan74/eth-tokyo-2026`) was a reference for ideas. No code was copied.
 - **Built with:** the Fluidkey stealth-account-kit (MIT), the Anon-RPC harnesses (MIT), the Arkiv SDK and Swarm's Bee.
-- **AI:** how it was used is described in [`AI_USAGE.md`](AI_USAGE.md).

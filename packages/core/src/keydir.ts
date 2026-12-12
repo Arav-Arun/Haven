@@ -23,6 +23,7 @@ import {
   recoverTypedDataAddress,
   type TypedDataDomain,
 } from "viem";
+import { sepolia } from "viem/chains";
 
 import { NONE, type DeviceRecord, type KeyLogRecord } from "./arkiv";
 import { hkdf, utf8, aesDecrypt, aesEncrypt } from "./crypto";
@@ -33,7 +34,7 @@ const KINDS: readonly string[] = ["publish", "rotate", "revoke-device"];
 
 // ---------------------------------------------------------------- signed messages
 
-export const KEYLOG_DOMAIN = { name: "Haven", version: "1", chainId: 11155111 } as const satisfies TypedDataDomain;
+export const KEYLOG_DOMAIN = { name: "Haven", version: "1", chainId: sepolia.id } as const satisfies TypedDataDomain;
 
 export const KEYLOG_TYPES = {
   KeyLogEntry: [

@@ -1,6 +1,8 @@
-import { doorbellTopic, mineGsocKey, sealDoorbell, sha256, signRing, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
+import { doorbellTopic, MAX_UPLOAD_BYTES, mineGsocKey, sealDoorbell, sha256, signRing, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
 import { toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createApi, readEnv } from "../src/app";
@@ -48,6 +50,18 @@ describe("api", () => {
     const res = await post("/arkiv-rpc", { jsonrpc: "2.0", id: 1, method: "debug_traceTransaction", params: [] });
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("NOT_AUTHORIZED");
+  });
+
+  it("stops reading an upload past the size limit, declared or not", async () => {
+    const tooBig = new Uint8Array(MAX_UPLOAD_BYTES + 1);
+    const res = await api.app.request("/upload", { method: "POST", body: tooBig });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("TOO_LARGE");
+  });
+
+  it("answers 503, not a crash, when the storage node is unreachable", async () => {
+    const res = await api.app.request(`/bytes/${"ab".repeat(32)}`);
+    expect(res.status).toBe(503);
   });
 
   it("refuses uploads without a valid signature", async () => {
@@ -141,5 +155,43 @@ describe("anonymous writes (add-on Z1)", () => {
     const entry = { folder, fileId: "00".repeat(16), version: 1, epoch: 0, swarmRef: `0x${"ab".repeat(32)}`, meta: "0x00", proof: "0x00" };
     expect((await post("/zk/file", entry)).status).toBe(403);
     expect((await post("/zk/file", { ...entry, fileId: "../x" })).status).toBe(403);
+  });
+
+  it("sends Arkiv calls to the fallback when the keyed endpoint's quota is used up", async () => {
+    const stub = (status: number, body: string) =>
+      new Promise<Server>((ok) => {
+        const server = createServer((_, res) => res.writeHead(status, { "content-type": "application/json" }).end(body));
+        server.listen(0, "127.0.0.1", () => ok(server));
+      });
+    const url = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+    const exhausted = await stub(429, '{"error":"QUOTA_EXCEEDED"}');
+    const fallback = await stub(200, '{"jsonrpc":"2.0","id":1,"result":"0x76edaf"}');
+    const withFallback = createApi(
+      readEnv({
+        SEPOLIA_RPC_URL: "http://127.0.0.1:9",
+        RELAYER_PRIVATE_KEY: relayerKey,
+        ARKIV_RPC_URL: url(exhausted),
+        ARKIV_ACCESS_KEY: "test-only",
+        ARKIV_FALLBACK_RPC_URL: url(fallback),
+        BEE_URL: "http://127.0.0.1:9",
+        ROOM_POW_DIFFICULTY: "16",
+        DRIP_SEPOLIA_WEI: "1",
+        DRIP_ARKIV_WEI: "1",
+        DRIP_BATCH_SECONDS: "600",
+      }),
+    );
+    try {
+      const res = await withFallback.app.request("/arkiv-rpc", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+      });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { result: string }).result).toBe("0x76edaf");
+    } finally {
+      withFallback.close();
+      exhausted.close();
+      fallback.close();
+    }
   });
 });

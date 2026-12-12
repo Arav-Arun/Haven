@@ -1,0 +1,241 @@
+// Files: listing (with every version), encrypted uploads, downloads and deletes.
+
+import { DriveError, type Address, type FileEntry, type Hex } from "@haven/types";
+import { getAddress, isAddressEqual, toHex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+import { fileOp, tombOp, writeEntities, type FileRecord } from "../arkiv";
+import { randomBytes } from "../crypto";
+import type { FileProof } from "../extras";
+import { driveOwner } from "../ens";
+import { epochAt, isExhausted } from "../epochs";
+import { decryptPadded, encryptPadded, MAX_FILE_BYTES } from "../padding";
+import { newFileId, openFileMeta, sealFileMeta, type FileMeta, type Roster } from "../records";
+import { downloadEncrypted, downloadFolderBlobs, uploadEncrypted } from "../swarm";
+import { scheduleOf } from "../validator";
+import { madeBy, zkIdentity, type ZkWriteInfo } from "../zk";
+
+import type { ClientCore } from "./core";
+import { now, lower, ownerNameOf, type Holding, type FolderKeys, epochKeyFrom } from "./shared";
+import { zkFile, zkReady, zkUpload } from "./anonymous";
+import { latestRoster, readFolder } from "./folder-state";
+import { ensureGas } from "./gas";
+import { holding } from "./holdings";
+import { ring } from "./live";
+
+async function uploaderLabel(h: Holding, creator: Address, roster: Roster | null, owner: () => Promise<Address>): Promise<string> {
+  if (isAddressEqual(creator, h.address)) return "you";
+  const m = roster && [...roster.managers, ...roster.members].find((r) => isAddressEqual(r.address, creator));
+  if (m?.label) return m.label;
+  try {
+    if (isAddressEqual(await owner(), creator)) {
+      const owner = h.ensName ? ownerNameOf(h.ensName) : null;
+      return owner ?? "the owner";
+    }
+  } catch {
+    // fall through
+  }
+  return "private member";
+}
+
+export async function entries(ctx: ClientCore, folder: Address, h: Holding, fk: FolderKeys): Promise<FileEntry[]> {
+  const roster = (await latestRoster(ctx, folder, fk, h).catch(() => null))?.roster ?? null;
+  const byFile = new Map<string, (FileRecord & { createdAt: number })[]>();
+  for (const f of fk.reading.files) byFile.set(f.fileId, [...(byFile.get(f.fileId) ?? []), f]);
+  const out: FileEntry[] = [];
+  const labels = new Map<string, string>();
+  // The folder's owner, read once for the whole list (it used to be read again for every uploader not in the roster).
+  let ownerRead: Promise<Address> | null = null;
+  const owner = () => (ownerRead ??= driveOwner(ctx.sepolia(undefined, h.address), folder));
+  const me = zkIdentity(h.key, folder);
+  for (const [, revisions] of byFile) {
+    revisions.forEach((record, i) => (record as { revision?: number }).revision = i + 1);
+    for (const record of revisions) {
+      const key = epochKeyFrom(fk.copies, record.version, record.epoch);
+      let meta: FileMeta | null = null;
+      if (key) {
+        try {
+          meta = await openFileMeta(key, record, record.meta);
+        } catch {
+          meta = null;
+        }
+      }
+      ctx.fileCache.set(lower(record.key), { record, meta });
+      const c = lower(record.creator);
+      const zk = (record as { zk?: ZkWriteInfo }).zk;
+      // An anonymous entry's creator is our relayer: the proof says only "one of N writers", and only its writer can
+      // tell it's theirs.
+      const anonymousLabel = zk ? (madeBy(me, { scope: zk.scope.toString(), nullifier: zk.nullifier.toString() }) ? "you (anonymously)" : `anonymous writer (one of ${zk.writers})`) : null;
+      if (!anonymousLabel && !labels.has(c)) labels.set(c, await uploaderLabel(h, record.creator, roster, owner));
+      out.push({
+        fileId: record.fileId,
+        folder,
+        readable: meta !== null,
+        name: meta?.name ?? null,
+        mime: meta?.mime ?? null,
+        size: meta?.size ?? null,
+        version: (record as { revision?: number }).revision ?? 1,
+        epoch: record.epoch,
+        uploadedAt: record.createdAt,
+        uploadedBy: { address: record.creator, label: anonymousLabel ?? labels.get(c)! },
+        swarmRef: record.swarmRef,
+        arkivKey: record.key,
+      });
+    }
+  }
+  return out;
+}
+
+export async function listFiles(ctx: ClientCore, folder: Address): Promise<FileEntry[]> {
+  const f = getAddress(folder);
+  const h = await holding(ctx, f);
+  const all = await entries(ctx, f, h, await readFolder(ctx, f, h));
+  const latest = new Map<string, FileEntry>();
+  for (const e of all) if ((latest.get(e.fileId)?.version ?? 0) < e.version) latest.set(e.fileId, e);
+  return [...latest.values()].sort((a, b) => b.uploadedAt - a.uploadedAt);
+}
+
+export async function listVersions(ctx: ClientCore, folder: Address, fileId: string): Promise<FileEntry[]> {
+  const f = getAddress(folder);
+  const h = await holding(ctx, f);
+  return (await entries(ctx, f, h, await readFolder(ctx, f, h))).filter((e) => e.fileId === fileId).sort((a, b) => b.version - a.version);
+}
+
+export async function upload(ctx: ClientCore, folder: Address, file: Blob, name: string, onProgress?: (fraction: number) => void): Promise<FileEntry> {
+  return put(ctx, folder, file, name, false, onProgress);
+}
+
+export async function uploadAnonymously(ctx: ClientCore, folder: Address, file: Blob, name: string, onProgress?: (fraction: number) => void): Promise<FileEntry> {
+  return put(ctx, folder, file, name, true, onProgress);
+}
+
+/** An upload, signed by the member's key, or anonymous: proved to come from one of the folder's writers (zk.ts). */
+async function put(ctx: ClientCore, folder: Address, file: Blob, name: string, anonymous: boolean, onProgress?: (fraction: number) => void): Promise<FileEntry> {
+  const f = getAddress(folder);
+  if (file.size > MAX_FILE_BYTES) throw new DriveError("TOO_LARGE", "Files can be up to 25 MB.");
+  return ctx.receipts.run(anonymous ? `Upload ${name} anonymously` : `Upload ${name}`, async (step) => {
+    const h = await holding(ctx, f);
+    onProgress?.(0.05);
+    const fk = await readFolder(ctx, f, h, step);
+    const v = fk.reading.latestVersion;
+    const copy = fk.copies.get(v);
+    // An anonymous writer could be anyone in the group, so a manager gets no exception during a refresh.
+    const manager = copy?.kind === "secret" && !anonymous;
+    if (fk.reading.refreshOpen && !manager) throw new DriveError("REFRESH_PENDING");
+    if (!copy) throw new DriveError(fk.reading.refreshOpen ? "REFRESH_PENDING" : "NOT_AUTHORIZED");
+    const rotation = fk.reading.versions.get(v)!;
+    const schedule = scheduleOf(rotation);
+    if (isExhausted(schedule, now())) throw new DriveError("REFRESH_PENDING", "This folder's keys need refreshing.");
+    const epoch = epochAt(schedule, now());
+    const key = epochKeyFrom(fk.copies, v, epoch);
+    if (!key) throw new DriveError("EXPIRED");
+    step({ kind: "check", label: "Write rule", detail: `latest key version ${v}, epoch ${epoch}${fk.reading.refreshOpen ? ", refresh open (manager)" : ""}`, ok: true });
+    // The anonymous path needs no gas: the join, the upload and the entry are all relayed.
+    const zk = anonymous ? await zkReady(ctx, h, step) : null;
+    if (!zk) await ensureGas(ctx, h, { arkiv: true }, step);
+
+    // A file with the same name becomes a new version of it (numbered after its newest one).
+    const existing = (await entries(ctx, f, h, fk))
+      .filter((e) => e.readable && e.name === name)
+      .reduce<FileEntry | undefined>((newest, e) => (!newest || e.version > newest.version ? e : newest), undefined);
+    const fileId = existing?.fileId ?? newFileId();
+    const fileKey = randomBytes(32);
+    const plain = new Uint8Array(await file.arrayBuffer());
+    const padded = await encryptPadded(fileKey, plain);
+    onProgress?.(0.25);
+    const swarmRef = zk
+      ? await zkUpload(ctx, h, zk, padded, step)
+      : await uploadEncrypted(ctx.swarm(), privateKeyToAccount(h.key), f, padded, step, h.address);
+    onProgress?.(0.7);
+    const meta: FileMeta = { name, mime: file.type || "application/octet-stream", size: plain.length, fileKey };
+    const sealed = await sealFileMeta(key, { folder: f, fileId, version: v, epoch, swarmRef }, meta);
+    const keys = zk
+      ? [await zkFile(ctx, zk, { folder: f, fileId, version: v, epoch, swarmRef, meta: sealed }, step)]
+      : (
+          await writeEntities(
+            ctx.arkivWriter(h.key, step, h.address),
+            [fileOp({ folder: f, fileId, version: v, epoch, swarmRef, meta: sealed })],
+            "File entry",
+            step,
+          )
+        ).keys;
+    if (keys[0]) await ring(ctx, h, fk, { type: "file", arkivKey: keys[0] }, step);
+    onProgress?.(1);
+    return {
+      fileId,
+      folder: f,
+      readable: true,
+      name,
+      mime: meta.mime,
+      size: meta.size,
+      version: (existing?.version ?? 0) + 1,
+      epoch,
+      uploadedAt: now(),
+      uploadedBy: zk ? { address: (await ctx.info()).relayer, label: "you (anonymously)" } : { address: h.address, label: "you" },
+      swarmRef,
+      arkivKey: keys[0] ?? ("0x" as Hex),
+    };
+  });
+}
+
+export async function fileProof(ctx: ClientCore, file: FileEntry): Promise<FileProof | null> {
+  if (!ctx.fileCache.has(lower(file.arkivKey))) await listVersions(ctx, file.folder, file.fileId);
+  const record = ctx.fileCache.get(lower(file.arkivKey))?.record;
+  const zk = (record as { zk?: ZkWriteInfo } | undefined)?.zk;
+  if (!record || !zk) return null;
+  const h = await holding(ctx, getAddress(file.folder));
+  return {
+    arkivKey: record.key,
+    root: toHex(zk.root, { size: 32 }),
+    nullifier: toHex(zk.nullifier, { size: 32 }),
+    writers: zk.writers,
+    mine: madeBy(zkIdentity(h.key, h.folder), { scope: zk.scope.toString(), nullifier: zk.nullifier.toString() }),
+  };
+}
+
+export async function cached(ctx: ClientCore, file: FileEntry) {
+  let hit = ctx.fileCache.get(lower(file.arkivKey));
+  if (!hit) {
+    await listVersions(ctx, file.folder, file.fileId);
+    hit = ctx.fileCache.get(lower(file.arkivKey));
+  }
+  if (!hit) throw new DriveError("NOT_FOUND");
+  if (!hit.meta) throw new DriveError("EXPIRED", "This file was added after your access ended.");
+  return hit as { record: FileRecord & { createdAt: number }; meta: FileMeta };
+}
+
+export async function download(ctx: ClientCore, file: FileEntry): Promise<Blob> {
+  const { meta, record } = await cached(ctx, file);
+  const h = await holding(ctx, getAddress(file.folder));
+  const blob = await downloadEncrypted(ctx.swarm(), record.swarmRef, undefined, h.address);
+  const plain = await decryptPadded(meta.fileKey, blob);
+  return new Blob([new Uint8Array(plain)], { type: meta.mime });
+}
+
+export async function downloadFolder(ctx: ClientCore, folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
+  const f = getAddress(folder);
+  const h = await holding(ctx, f);
+  const files = await listFiles(ctx, f);
+  // Fetch every file, readable or not, so the storage node can't tell which ones you can open.
+  const blobs = await downloadFolderBlobs(ctx.swarm(), files.map((x) => x.swarmRef), onProgress, undefined, h.address);
+  const out = new Map<string, Blob>();
+  for (const x of files) {
+    if (!x.readable) continue;
+    const { meta, record } = await cached(ctx, x);
+    const sealed = blobs.get(record.swarmRef.toLowerCase() as Hex) ?? blobs.get(record.swarmRef);
+    if (!sealed) continue;
+    let name = meta.name;
+    for (let i = 1; out.has(name); i++) name = `${meta.name} (${i})`;
+    out.set(name, new Blob([new Uint8Array(await decryptPadded(meta.fileKey, sealed))], { type: meta.mime }));
+  }
+  return out;
+}
+
+export async function deleteFile(ctx: ClientCore, file: FileEntry): Promise<void> {
+  const f = getAddress(file.folder);
+  await ctx.receipts.run(`Delete ${file.name ?? "file"}`, async (step) => {
+    const h = await holding(ctx, f);
+    await ensureGas(ctx, h, { arkiv: true }, step);
+    await writeEntities(ctx.arkivWriter(h.key, step, h.address), [tombOp({ folder: f, fileId: file.fileId })], "Delete entry", step);
+  });
+}
