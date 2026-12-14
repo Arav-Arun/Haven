@@ -9,21 +9,11 @@
   <a href="https://ethglobal.com/showcase/haven-n0kr8"><img src="apps/web/public/ethglobal-mumbai-2026.png" width="24" align="absmiddle" alt="" /> ETHGlobal Mumbai 2026 · Arkiv + Swarm bonus (from scratch) · Winner</a>
 </p>
 
-<p align="center">
-  <a href="https://havenethglobal.xyz"><strong>Open Haven</strong></a> ·
-  <a href="#run-locally">Run locally</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="https://ethglobal.com/showcase/haven-n0kr8">ETHGlobal showcase</a> ·
-  <a href="LICENSE">MIT license</a>
-</p>
-
 ## Project description
 
 Imagine sharing a fundraising deck with three reviewers for a week. They need the latest files, but a public list of their names could reveal who’s evaluating the company.
 
 Haven encrypts the files on your device. You enter a reviewer’s ENS name, choose a role and set an end date. Haven grants permission to a fresh address for that share. Anyone can inspect the grant on Sepolia without seeing the reviewer’s ENS name in it.
-
-> **Testnet project.** Use sample files and a separate wallet. Haven runs on Sepolia and Arkiv Rabdi. The contracts are unaudited.
 
 ## Try a private share
 
@@ -42,8 +32,6 @@ Haven encrypts the files on your device. You enter a reviewer’s ENS name, choo
     <td><a href="docs/screenshots/receipts.webp"><img src="docs/screenshots/receipts.webp" width="100%" alt="Activity receipts showing direct and privately routed requests" /></a><br><sub>Check how each request was routed</sub></td>
   </tr>
 </table>
-
-These screenshots show the November interface. Select an image to enlarge it or [see the full walkthrough](docs/getting-started.md).
 
 ## How it’s made
 
@@ -83,7 +71,7 @@ Compare the [Arkiv entity](https://rabdi.explorer.arkiv.network/entity/0x9277d0e
 
 Other records use individual drive, room or member keys. [Query a folder with the SDK](docs/arkiv-examples.md) or [reproduce an upload and download](arkiv/swarm.md#run-one-upload-and-one-read).
 
-**Mumbai submission notes** · [Schema](arkiv/schema.md) · [Why Arkiv](arkiv/why-arkiv.md) · [Queries and expiry](arkiv/how-you-use-arkiv.md) · [Reach](arkiv/reach.md) · [Developer feedback](arkiv/friction.md) · [Swarm integration](arkiv/swarm.md)
+**ETHGlobal Mumbai submission notes :** [Schema](arkiv/schema.md) · [Why Arkiv](arkiv/why-arkiv.md) · [Queries and expiry](arkiv/how-you-use-arkiv.md) · [Reach](arkiv/reach.md) · [Developer feedback](arkiv/friction.md) · [Swarm integration](arkiv/swarm.md)
 
 ## CROPS
 
@@ -120,6 +108,6 @@ Run `pnpm --filter @haven/web dev` and open [localhost:3000](http://localhost:30
 
 ## Team and credits
 
-**Team Deploy For Good** built Haven at [ETHGlobal Mumbai 2026](https://ethglobal.com/showcase/haven-n0kr8). The [November build](https://github.com/Arav-Arun/Haven/tree/f5eb5ee6593bf9e1cebfc666cacfd9b7ea0b95a4) includes the original ENS permissions, Arkiv index and Swarm storage. Later work added bounded downloads, RPC improvements and [batch permissions for future deployments](docs/ARCHITECTURE.md#registry-versions).
-
-[ENS Drive](https://github.com/krishnan74/eth-tokyo-2026) inspired the project. The team used Claude Code for planning, implementation, tests and documentation during the event. Codex assisted with subsequent development. [AI usage and team responsibilities](AI_USAGE.md)
+- **Team Deploy For Good** built Haven at [ETHGlobal Mumbai 2026](https://ethglobal.com/showcase/haven-n0kr8).
+- Later work added bounded downloads, RPC improvements and [batch permissions for future deployments](docs/ARCHITECTURE.md#registry-versions).
+- AI Usage : [AI usage and team responsibilities](AI_USAGE.md)
