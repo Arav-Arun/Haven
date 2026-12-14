@@ -1,6 +1,6 @@
 "use client";
 
-import { AppShell, FxLabel, ReceiptsDrawer, useNow, type NavItem } from "@haven/ui";
+import { AppShell, Button, ReceiptsDrawer, useNow, type NavItem } from "@haven/ui";
 import { DoorClosed, HardDrive, Inbox, ReceiptText, Settings, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -11,11 +11,11 @@ import { BackButton } from "./BackButton";
 import { NetworkBadge } from "./NetworkBadge";
 
 const NAV: Omit<NavItem, "active">[] = [
-  { href: "/drive", label: "Files", icon: <HardDrive size={20} aria-hidden />, primary: true },
-  { href: "/rooms", label: "Rooms", icon: <DoorClosed size={20} aria-hidden /> },
-  { href: "/shared", label: "Shared", icon: <Inbox size={20} aria-hidden />, primary: true },
-  { href: "/groups", label: "Groups", icon: <UsersRound size={20} aria-hidden /> },
-  { href: "/settings", label: "Settings", icon: <Settings size={20} aria-hidden /> },
+  { href: "/drive", label: "Files", icon: <HardDrive size={18} aria-hidden />, primary: true },
+  { href: "/rooms", label: "Rooms", icon: <DoorClosed size={18} aria-hidden /> },
+  { href: "/shared", label: "Shared", icon: <Inbox size={18} aria-hidden />, primary: true },
+  { href: "/groups", label: "Groups", icon: <UsersRound size={18} aria-hidden /> },
+  { href: "/settings", label: "Settings", icon: <Settings size={18} aria-hidden /> },
 ];
 
 /** Leaving: a door with an arrow into its frame, in red line art. */
@@ -47,7 +47,7 @@ function SignOutButton() {
       disabled={busy}
       aria-label="Sign out of this device"
       title="Sign out of this device"
-      className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-sm font-semibold text-danger ring-1 ring-danger/20 transition-colors hover:bg-danger-soft disabled:cursor-wait disabled:opacity-50"
+      className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-sm font-semibold text-danger ring-1 ring-danger/20 transition-colors hover:bg-danger-soft disabled:cursor-wait disabled:opacity-50"
     >
       <LeaveIcon />
       {busy ? "Signing out…" : "Sign out"}
@@ -76,24 +76,22 @@ export function Shell({ children }: { children: ReactNode }) {
     <AppShell
       nav={NAV.map((n) => ({
         ...n,
-        active: path === n.href || path.startsWith(`${n.href}/`) || (n.href === "/drive" && path.startsWith("/preview")),
+        active: path === n.href || path.startsWith(`${n.href}/`),
       }))}
       Link={Link}
       status={null}
       account={who}
       signOut={identity && <SignOutButton />}
       actions={
-        <button
+        <Button
           onClick={() => setOpen(true)}
-          className="btn-clay fx inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold"
+          className="max-sm:px-2.5"
           aria-label={`Activity${pending ? ", an action is in progress" : ""}`}
         >
-          <FxLabel>
-            <ReceiptText size={18} aria-hidden />
-            <span className="hidden sm:inline">Activity</span>
-            {pending && <span className="h-2 w-2 animate-pulse rounded-full bg-private" aria-hidden />}
-          </FxLabel>
-        </button>
+          <ReceiptText size={18} aria-hidden />
+          <span className="hidden sm:inline">Activity</span>
+          {pending && <span className="h-2 w-2 animate-pulse rounded-full bg-private" aria-hidden />}
+        </Button>
       }
     >
       {path !== "/drive" && path !== "/drive/" && (

@@ -11,7 +11,7 @@ import { getAddress, isAddress, isHex, type LocalAccount, recoverMessageAddress,
 import { sha256 } from "./crypto";
 import { PAD_BUCKETS } from "./padding";
 import { ignoreSteps, type StepSink } from "./receipts";
-import { isAnonymous, anonCanReach } from "./transport";
+import { anonCanReach } from "./transport";
 
 // ---------------------------------------------------------------- signed upload
 
@@ -113,7 +113,7 @@ function httpsRoute(config: SwarmConfig, label: string, isolationKey?: string) {
       step: {
         kind: "route" as const,
         label,
-        route: isAnonymous(status) ? ("anon" as const) : ("direct" as const),
+        route: status.network === "off" ? ("direct" as const) : ("anon" as const),
         network: status.network,
         ...(isolationKey ? { isolationKey } : {}),
       },
@@ -316,6 +316,9 @@ export async function storeOnBee(
     // The bytes as they are: no copy, so a 16 MB upload doesn't need another 16 MB on a small server.
     body: body as Uint8Array<ArrayBuffer>,
   });
+  if (response.status === 404) {
+    throw new DriveError("NETWORK", "Swarm storage is unavailable for uploads. Try again later.");
+  }
   if (!response.ok) throw httpError(response.status, "Bee upload");
   const { reference } = (await response.json()) as { reference?: string };
   return normalizeRef(reference ?? "");

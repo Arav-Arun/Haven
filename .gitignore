@@ -51,6 +51,7 @@ infra/bee/.bee/
 .fly/
 
 # --- Logs ---
+/docs/evidence.md
 *.log
 logs/
 npm-debug.log*

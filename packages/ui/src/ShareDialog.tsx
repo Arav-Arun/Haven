@@ -314,14 +314,14 @@ export function ShareDialog({
         </div>
       ) : (
         <form
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-3.5"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
         >
           {(groups.length > 0 || onShareTeam) && (
-            <div className="flex gap-1 rounded-xl bg-line/50 p-1 text-sm" role="radiogroup" aria-label="Share with">
+            <div className="flex gap-1 rounded-xl bg-paper p-1 text-sm" role="radiogroup" aria-label="Share with">
               {(["name", ...(onShareTeam ? (["team"] as const) : []), ...(groups.length ? (["group"] as const) : [])] as const).map((k) => (
                 <button
                   key={k}
@@ -329,7 +329,7 @@ export function ShareDialog({
                   role="radio"
                   aria-checked={to === k}
                   onClick={() => setTo(k)}
-                  className={cx("flex-1 rounded px-3 py-1.5", to === k ? "bg-card font-medium shadow-sm" : "text-muted")}
+                  className={cx("flex-1 rounded-lg px-2 py-2", to === k ? "bg-ink font-medium text-white" : "text-muted")}
                 >
                   {k === "name" ? "A person" : k === "team" ? "A team" : "A group"}
                 </button>
@@ -350,7 +350,7 @@ export function ShareDialog({
                 spellCheck={false}
                 autoFocus
               />
-              <span aria-live="polite" className="min-h-5 text-xs">
+              <span aria-live="polite" className="text-xs empty:hidden">
                 {lookup.state === "checking" && (
                   <span className="inline-flex items-center gap-1 text-muted">
                     <LoaderCircle size={12} className="animate-spin" aria-hidden /> Looking up {name.trim()}…
@@ -386,7 +386,7 @@ export function ShareDialog({
                   autoFocus
                 />
               </label>
-              <span aria-live="polite" className="min-h-5 text-xs">
+              <span aria-live="polite" className="text-xs empty:hidden">
                 {preview === "checking" && (
                   <span className="inline-flex items-center gap-1 text-muted">
                     <LoaderCircle size={12} className="animate-spin" aria-hidden /> Reading names under {team.trim()}…
@@ -433,22 +433,24 @@ export function ShareDialog({
             </label>
           )}
 
-          <fieldset className="flex flex-col gap-2 text-sm">
-            <legend className="mb-1">Role</legend>
-            {(["viewer", "editor", "manager"] as const).map((r) => (
-              <label key={r} className="flex cursor-pointer items-baseline gap-2">
-                <input type="radio" name="role" checked={role === r} onChange={() => setRole(r)} className="accent-action" />
-                <span>
-                  <span className="font-medium">{ROLE_LABEL[r]}</span> <span className="text-muted">{ROLE_ABOUT[r]}</span>
-                </span>
-              </label>
-            ))}
+          <fieldset className="min-w-0 text-sm">
+            <legend className="mb-1.5 font-medium">Role</legend>
+            <div className="grid grid-cols-3 gap-1">
+              {(["viewer", "editor", "manager"] as const).map((r) => (
+                <label key={r} className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line py-2 text-[13px] font-medium has-checked:border-action has-checked:bg-action-soft has-checked:text-action has-focus-visible:ring-2 has-focus-visible:ring-action">
+                  <input type="radio" name="role" checked={role === r} onChange={() => setRole(r)} className="sr-only" />
+                  {role === r && <Check size={14} aria-hidden />}
+                  {ROLE_LABEL[r]}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[13px] text-muted" aria-live="polite">{ROLE_ABOUT[role]}</p>
           </fieldset>
 
-          <fieldset className="flex flex-col gap-2 text-sm">
+          <fieldset className="flex min-w-0 flex-col gap-2 text-sm">
             <legend className="mb-1.5 font-medium">Access until</legend>
             {/* Quick picks as one even bar; typing a length below takes over from them. */}
-            <div role="group" aria-label="Quick lengths" className="grid grid-cols-3 gap-1 rounded-2xl bg-ink/[0.05] p-1">
+            <div role="group" aria-label="Quick lengths" className={cx("grid grid-cols-3 gap-1 rounded-xl bg-paper p-1", demoMode ? "sm:grid-cols-6" : "sm:grid-cols-5")}>
               {presets.map(([p, label]) => (
                 <button
                   key={p}
@@ -460,15 +462,15 @@ export function ShareDialog({
                     setPickDate(false);
                   }}
                   className={cx(
-                    "whitespace-nowrap rounded-xl px-2 py-2 text-[13px] font-medium transition-colors",
-                    preset === p ? "bg-white text-ink shadow-[0_4px_12px_-6px_rgb(13_27_51/0.4)]" : "text-muted hover:text-ink",
+                    "whitespace-nowrap rounded-lg px-1 py-2 text-[13px] font-medium transition-colors",
+                    preset === p ? "bg-ink text-white" : "text-muted hover:text-ink",
                   )}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="flex items-center gap-2">
               {pickDate ? (
                 <input
                   type="datetime-local"
@@ -490,7 +492,7 @@ export function ShareDialog({
                     setPreset("custom");
                     setCustom(e.target.value);
                   }}
-                  placeholder="Or type how long: 5m 30s, 2 hours, 3 days"
+                  placeholder="Custom length, e.g. 2h"
                   aria-label="How long access lasts"
                 />
               )}
@@ -498,23 +500,23 @@ export function ShareDialog({
                 {pickDate ? "Type a length" : "Pick a date"}
               </button>
             </div>
-            <p className={cx("mt-1.5 text-xs", customInvalid ? "text-danger" : "text-muted")}>
+            <p className={cx("text-[13px]", customInvalid ? "text-danger" : "text-muted")}>
               {preset === "never"
-                ? "No end date: access lasts until you remove them."
+                ? "Access lasts until you remove them."
                 : until !== null && until > nowSeconds()
-                  ? `${preset === "custom" && !pickDate ? `${spell(until - nowSeconds())}: ` : ""}ends ${new Date(until * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" })}.`
+                  ? `${preset === "custom" && !pickDate ? `${spell(until - nowSeconds())} · ` : ""}Ends ${new Date(until * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: preset === "custom" && !pickDate ? "2-digit" : undefined })}.`
                   : pickDate
                     ? "Pick when access ends."
                     : "Type a length like 5m 30s, 90 minutes, 2h or 1 week."}
             </p>
-            <p className="text-muted">New files will be locked for them after this date. What they already opened, they keep.</p>
+            {preset !== "never" && <p className="text-[13px] text-muted">Expiry locks future uploads. They can keep earlier files and keys.</p>}
           </fieldset>
 
           <label className="flex cursor-pointer items-start gap-2 text-sm">
             <input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} className="mt-1 accent-action" />
             <span>
               Hide from other members
-              <span className="block text-muted">Other members see only a random address, not this name.</span>
+              <span className="block text-[13px] text-muted">Other members see a random address.</span>
             </span>
           </label>
 

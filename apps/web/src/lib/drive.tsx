@@ -39,8 +39,6 @@ interface DriveState {
 
 const Ctx = createContext<DriveState | null>(null);
 
-export const DriveSession = Ctx.Provider;
-
 export function DriveProvider({ children }: { children: ReactNode }) {
   const [identity, updateIdentity] = useState<Identity | null>(null);
   const [restoring, setRestoring] = useState(true);

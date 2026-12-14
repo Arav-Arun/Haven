@@ -3,11 +3,28 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { crc32, makeZip } from "../src/zip";
+import { crc32, makeZip, writeZip } from "../src/zip";
 
 describe("zip", () => {
   it("computes the standard CRC-32", () => {
     expect(crc32(new TextEncoder().encode("hello"))).toBe(0x3610a686);
+  });
+
+  it("stops fetching file chunks when the destination fails", async () => {
+    let reads = 0;
+    async function* chunks() {
+      reads++;
+      yield new Uint8Array([42]);
+      reads++;
+      yield new Uint8Array([43]);
+    }
+    async function* files() {
+      yield { name: "test", chunks: chunks() };
+    }
+    await expect(writeZip(files(), async (part) => {
+      if (part[0] === 42) throw new Error("disk full");
+    })).rejects.toThrow("disk full");
+    expect(reads).toBe(1);
   });
 
   it("writes an archive that unzip accepts, with unique, safe names", async () => {

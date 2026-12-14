@@ -1,13 +1,20 @@
 "use client";
 
 import type { FileEntry, Folder, Timestamp } from "@haven/types";
-import { ChevronRight, FileText, Folder as FolderIcon, Lock, MoreHorizontal, Share2, Users } from "lucide-react";
+import { ChevronRight, FileImage, FileSpreadsheet, FileText, Folder as FolderIcon, Lock, MoreHorizontal, Share2, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { cx, formatAgo, formatBytes, formatDate, formatUntil, ROLE_LABEL } from "./format";
 
+function FileIcon({ name }: { name: string }) {
+  const Icon = /\.(png|jpe?g|webp|gif|svg|avif|heic)$/i.test(name)
+    ? FileImage
+    : /\.(csv|xlsx?|ods)$/i.test(name) ? FileSpreadsheet : FileText;
+  return <Icon size={36} strokeWidth={1.75} className="shrink-0 rounded-lg bg-action-soft p-2 text-action" aria-hidden />;
+}
+
 function Row({ children, locked = false }: { children: ReactNode; locked?: boolean }) {
   return (
-    <li className={cx("flex min-h-14 items-center gap-3 border-b border-line px-1 py-2 last:border-b-0", locked && "text-muted")}>
+    <li className={cx("flex min-h-17 items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 hover:bg-paper/60 sm:px-5", locked && "text-muted")}>
       {children}
     </li>
   );
@@ -25,14 +32,14 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 export function FolderRows({ folders, onOpen, now }: { folders: Folder[]; onOpen: (f: Folder) => void; now: Timestamp }) {
   if (!folders.length) return null;
   return (
-    <ul className="surface rounded-2xl px-3">
+    <ul className="surface rounded-xl">
       {folders.map((f) => (
         <Row key={f.registry}>
           <button onClick={() => onOpen(f)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-            <FolderIcon size={20} className="shrink-0 text-ink/70" aria-hidden />
+            <FolderIcon size={36} strokeWidth={1.75} className="shrink-0 rounded-lg bg-action-soft p-2 text-action" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{f.displayName}</span>
-              <span className="block truncate text-xs text-muted">
+              <span className="block mt-0.5 truncate text-[13px] text-muted">
                 {f.kind === "room" && "Private room · "}{f.myAccess ? ROLE_LABEL[f.myAccess.role] : "No access"}
                 {f.myAccess?.via === "group" && ", through a group"}
                 {f.myAccess?.via === "parent" && ", from the folder above"}
@@ -74,7 +81,7 @@ export function FileRows({
 } & FileActions) {
   if (!files.length) return null;
   return (
-    <ul className="surface rounded-2xl px-3">
+    <ul className="surface rounded-xl">
       {files.map((f) =>
         f.readable ? (
           <Row key={f.fileId}>
@@ -83,10 +90,10 @@ export function FileRows({
               className="flex min-w-0 flex-1 items-center gap-3 text-left"
               disabled={!actions.onPreview}
             >
-              <FileText size={20} className="shrink-0 text-ink/70" aria-hidden />
+              <FileIcon name={f.name ?? ""} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{f.name}</span>
-                <span className="block truncate text-xs text-muted">
+                <span className="mt-0.5 block text-[13px] text-muted max-sm:break-words">
                   {f.size !== null && `${formatBytes(f.size)}, `}added by {f.uploadedBy.label}{" "}
                   <time title={formatDate(f.uploadedAt)}>{formatAgo(f.uploadedAt, now)}</time>
                   {f.version > 1 && `, version ${f.version}`}
@@ -150,12 +157,12 @@ export function FolderHeader({
   badge?: ReactNode;
   children?: ReactNode;
 }) {
-  const chip = "inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 ring-1 ring-ink/[0.06]";
+  const chip = "inline-flex items-center gap-1.5 rounded-md bg-action-soft px-2.5 py-1 text-action";
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="min-w-0 truncate text-3xl font-bold tracking-[-0.035em]">{folder.displayName}</h1>
+          <h1 className="min-w-0 truncate">{folder.displayName}</h1>
           {badge}
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[13px] text-muted">

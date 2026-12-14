@@ -135,6 +135,7 @@ export interface DripResponse {
 
 /** What the API tells clients about itself: public values only. */
 export interface ApiInfo {
+  driveRegistryV2Impl?: Address;
   relayer: Address;
   roomPowDifficulty: number;
   dripBatchSeconds: number;

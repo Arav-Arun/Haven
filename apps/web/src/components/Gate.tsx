@@ -2,7 +2,7 @@
 
 import type { HavenClient } from "@haven/core";
 import type { Identity } from "@haven/types";
-import { EmptyState, FxLabel, Skeleton } from "@haven/ui";
+import { buttonClass, EmptyState, Skeleton } from "@haven/ui";
 import { KeyRound, Plug } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -33,9 +33,9 @@ export function RequireIdentity({ children }: { children: (client: HavenClient, 
   if (!identity)
     return (
       <EmptyState icon={<KeyRound size={22} />} title="Sign in to see your files">
-        <p>Your keys are made on this device from a wallet signature or a passkey. Nothing to install.</p>
-        <Link href="/onboarding" className="btn-action fx inline-flex rounded-full px-4.5 py-2 text-sm font-semibold">
-          <FxLabel>Sign in</FxLabel>
+        <p>Connect your wallet to unlock your encrypted folders on this device.</p>
+        <Link href="/onboarding" className={buttonClass("primary")}>
+          Sign in
         </Link>
       </EmptyState>
     );

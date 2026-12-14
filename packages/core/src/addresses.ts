@@ -20,6 +20,8 @@ export interface HavenDeployment {
   driveRegistryImpl?: Address;
   /** Optional deployment with atomic team changes. Only new proxies use this implementation. */
   driveRegistryV2Impl?: Address;
+  driveRegistryV2ImplBlock?: number;
+  driveRegistryV2Tx?: `0x${string}`;
   /** Subregistry of haven.eth (user names). */
   appRegistry?: Address;
   /** Subregistry of rooms.haven.eth (unlinked rooms). */
@@ -38,6 +40,12 @@ export const haven: HavenDeployment = sepoliaDeployment.haven as HavenDeployment
 
 export function newDriveImplementation(deployment = haven): Address {
   return deployment.driveRegistryV2Impl ?? requireDeployed("driveRegistryImpl", deployment);
+}
+
+/** An older API cannot sponsor or authorize V2 folders. Never use an unrecognized address from a server. */
+export function compatibleImplementation(advertised?: Address, deployment = haven): Address {
+  const v2 = deployment.driveRegistryV2Impl;
+  return v2 && v2.toLowerCase() === advertised?.toLowerCase() ? v2 : requireDeployed("driveRegistryImpl", deployment);
 }
 
 export function requireDeployed(

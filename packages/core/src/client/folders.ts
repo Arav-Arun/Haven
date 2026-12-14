@@ -4,7 +4,7 @@ import { DriveError, type Address, type Folder, type IncomingShare } from "@have
 import { getAddress, isAddressEqual } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { newDriveImplementation, requireDeployed } from "../addresses";
+import { compatibleImplementation, requireDeployed } from "../addresses";
 import { solveRoomPow, type RoomResponse } from "../api";
 import { createFolder as ensCreateFolder, randomLabel } from "../ens";
 import { toDriveError } from "../errors";
@@ -129,7 +129,7 @@ async function makeFolder(ctx: ClientCore, parent: Address | "root", displayName
       ctx.sepoliaWriter(room?.key ?? keys.driveKey, step),
       {
         parent: parentRegistry,
-        implementation: newDriveImplementation(),
+        implementation: compatibleImplementation((await ctx.info()).driveRegistryV2Impl),
         driveKey: room?.address ?? keys.driveAddress,
         mainWallet: room ? null : keys.wallet,
         label,

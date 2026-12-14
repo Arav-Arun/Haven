@@ -6,6 +6,7 @@ import { getAddress } from "viem";
 import { EXPLORERS } from "../addresses";
 import { listFiles as arkivListFiles, listFolderKeyCopies, listFolderWelcomes, listRefreshes, listRosters, listRotations, listTombs, listZkFiles, listZkJoins } from "../arkiv";
 import { rolesIn } from "../ens";
+import { PAD_BUCKETS } from "../padding";
 import { anonCanReach, isAnonymous } from "../transport";
 
 import type { ClientCore } from "./core";
@@ -67,58 +68,42 @@ export async function publicView(ctx: ClientCore, folder: Address): Promise<Publ
     explorerUrl: `${EXPLORERS.arkiv}/entity/${r.key}`,
   }));
 
-  // Padded sizes: a HEAD request per blob, the same route the files take.
-  const swarm: { ref: Hex; paddedBytes: number }[] = [];
+  // The public ref may be an encrypted index. Never download content just to measure it.
+  const refs = [...new Set(reading.files.map((file) => file.swarmRef))];
   const anon = ctx.cfg.anon;
   const routed = anon.supportsAnyHttps && isAnonymous(anon.status()) && anonCanReach(ctx.cfg.beeUrl);
-  if (!routed && reading.files.length) ctx.direct.add("Swarm (file sizes)");
+  if (!routed && refs.length) ctx.direct.add("Swarm (file sizes)");
   const doFetch = routed ? (iso ? anon.isolated(iso) : anon.fetch) : globalThis.fetch.bind(globalThis);
-  // A few at a time (these are plain HTTP, so they can't share a batch): one after another, a folder of N files cost
-  // N round trips.
-  const sizes: ({ ref: Hex; paddedBytes: number } | null)[] = new Array(reading.files.length).fill(null);
-  let nextFile = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(4, reading.files.length) }, async () => {
-      while (nextFile < reading.files.length) {
-        const i = nextFile++;
-        const file = reading.files[i]!;
-        const url = `${ctx.cfg.beeUrl.replace(/\/+$/, "")}/bytes/${file.swarmRef.slice(2)}`;
-        try {
-          const res = await doFetch(url, { method: "HEAD" });
-          let length = res.ok ? Number(res.headers.get("content-length")) : 0;
-          // The private network's relay can drop a HEAD reply's length: fetch the blob on the same route and measure it.
-          if (!(length > 0)) {
-            const got = await doFetch(url);
-            length = got.ok ? (await got.arrayBuffer()).byteLength : 0;
-          }
-          if (length > 0) sizes[i] = { ref: file.swarmRef, paddedBytes: length };
-        } catch {
-          // not reachable: leave it out rather than guess
-        }
+  const sizes = new Map<Hex, number>();
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, refs.length) }, async () => {
+    while (next < refs.length) {
+      const ref = refs[next++]!;
+      const url = `${ctx.cfg.beeUrl.replace(/\/+$/, "")}/bytes/${ref.slice(2)}`;
+      try {
+        const res = await doFetch(url, { method: "HEAD", credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(12_000) });
+        const length = Number(res.headers.get("content-length"));
+        if (res.ok && PAD_BUCKETS.some((size) => size === length)) sizes.set(ref, length);
+      } catch {
+        // A gateway may omit the length or decline HEAD requests.
       }
-    }),
-  );
-  for (const s of sizes) if (s) swarm.push(s);
+    }
+  }));
+  const swarm = refs.filter((ref) => sizes.has(ref)).map((ref) => ({ ref, paddedBytes: sizes.get(ref)! }));
 
   // A member's holding learns the folder's name from its sealed folder info: open it if this page hasn't yet.
   const ensName = h?.ensName || (h ? ((await getFolder(ctx, f).catch(() => null))?.ensName ?? "") : "");
   const kind = ensName ? kindOf(ensName) : "drive";
   const ownerVisible = kind !== "room";
   const ending = members.filter((m) => m.until !== null).length;
-  const padded = swarm.reduce((n, s) => n + s.paddedBytes, 0);
-  const mb = padded / (1024 * 1024);
   const created = reading.versions.get(1)?.createdAt;
   const summary =
     `Anyone can see that this ${kind === "room" ? "room" : "folder"} exists` +
     `${created ? ` (created ${new Date(created * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })})` : ""}, ` +
-    `that ${members.length} address${members.length === 1 ? "" : "es"} hold access` +
+    `that ${members.length} address${members.length === 1 ? " has" : "es have"} access` +
     `${ending ? ` (${ending} with an end date)` : ""}, and that it holds ${reading.files.length} file${reading.files.length === 1 ? "" : "s"}` +
-    `${padded ? ` of about ${mb >= 1 ? `${Math.round(mb)} MB` : `${Math.max(1, Math.round(padded / 1024))} KB`} padded` : ""}. ` +
-    (!ensName
-      ? "They can't see who the members are, or any names or contents."
-      : ownerVisible
-        ? `Its name shows it belongs to ${ownerNameOf(ensName) ?? "its owner"}. They can't see who the members are, or any names or contents.`
-        : "They can't see who owns it, who the members are, or any names or contents.");
+    (ownerVisible && ensName ? `. Its name links it to ${ownerNameOf(ensName) ?? "its owner"}` : "") +
+    ". File names and contents are encrypted. Timing and addresses can still reveal connections.";
   return {
     folder: f,
     ensName,

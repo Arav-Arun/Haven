@@ -14,7 +14,7 @@ const MiB = 1024 * KiB;
 /** Blob sizes. Every encrypted file is exactly one of these. */
 export const PAD_BUCKETS = [64 * KiB, 256 * KiB, 1 * MiB, 4 * MiB, 16 * MiB, 32 * MiB] as const;
 
-/** Largest file accepted (the plan's 25 MB; the API enforces the same cap). */
+/** Maximum plaintext in a single legacy object. Larger files use an encrypted index. */
 export const MAX_FILE_BYTES = 25 * MiB;
 
 const LENGTH_PREFIX = 4;

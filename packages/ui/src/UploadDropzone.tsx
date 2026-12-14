@@ -4,7 +4,7 @@ import { Camera, Check, TriangleAlert, Upload } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 import { describeError } from "./errors";
 import { cx, formatBytes } from "./format";
-import { FxLabel } from "./primitives";
+import { Button } from "./primitives";
 
 export interface UploadItem {
   id: string;
@@ -52,8 +52,8 @@ export function UploadDropzone({
           take(e.dataTransfer.files);
         }}
         className={cx(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-4 py-2 text-sm transition-colors",
-          over ? "border-action bg-action-soft" : "border-[#c4d5f2] bg-white/60",
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-5 py-4 text-sm transition-colors",
+          over ? "border-action bg-action-soft" : "border-ticket-edge bg-card",
           disabled && "opacity-60",
         )}
       >
@@ -63,25 +63,20 @@ export function UploadDropzone({
             : "Drop files here. Files are encrypted on this device."}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
-          {!picker && <button
+          {!picker && <Button variant="primary"
             onClick={() => pick.current?.click()}
             disabled={disabled}
             aria-describedby={hintId}
-            className="btn-action fx inline-flex items-center gap-2 rounded-full px-4.5 py-2 font-semibold disabled:opacity-55"
           >
-            <FxLabel>
-              <Upload size={16} aria-hidden /> Choose files
-            </FxLabel>
-          </button>}
-          <button
+            <Upload size={16} aria-hidden /> Choose files
+          </Button>}
+          <Button
             onClick={() => camera.current?.click()}
             disabled={disabled}
-            className="btn-clay fx inline-flex items-center gap-2 rounded-full px-4.5 py-2 font-semibold sm:hidden"
+            className="sm:hidden"
           >
-            <FxLabel>
-              <Camera size={16} aria-hidden /> Take a photo
-            </FxLabel>
-          </button>
+            <Camera size={16} aria-hidden /> Take a photo
+          </Button>
         </div>
         <input ref={picker ?? pick} type="file" multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
         <input
@@ -120,7 +115,7 @@ export function UploadDropzone({
               )}
               <p className="mt-1 text-xs text-muted">
                 {formatBytes(u.size)}
-                {u.paddedBytes !== undefined && `. Padded to ${formatBytes(u.paddedBytes)}: that's all anyone else can see`}
+                {u.paddedBytes !== undefined && ` · ${formatBytes(u.paddedBytes)} encrypted`}
                 {u.state === "failed" && `. ${describeError(u.error).title}`}
               </p>
             </li>

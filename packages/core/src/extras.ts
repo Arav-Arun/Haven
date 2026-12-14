@@ -118,6 +118,7 @@ export interface FileProof {
 }
 
 export interface HavenClient extends DriveClient {
+  streamFolder(folder: Address, onProgress?: (fraction: number) => void): AsyncIterable<{ name: string; chunks: AsyncIterable<Uint8Array> }>;
   /** Checks a file link and opens its metadata before downloading the encrypted content. */
   prepareLink(url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: () => Promise<Blob> }>;
 

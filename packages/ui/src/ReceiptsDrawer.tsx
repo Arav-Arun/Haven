@@ -97,12 +97,12 @@ export function ReceiptsDrawer({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      aria-label="Receipts"
+      aria-label="Activity receipts"
       className="ml-auto mr-0 mt-0 h-dvh max-h-dvh w-full max-w-md border-l border-line bg-card p-0 text-ink"
     >
       <div className="flex h-full flex-col">
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <h2 className="text-lg font-semibold">Receipts</h2>
+          <h2 className="text-2xl font-medium tracking-tight">Activity</h2>
           <button onClick={onClose} className="rounded p-1 text-muted hover:text-ink" aria-label="Close">
             <X size={18} aria-hidden />
           </button>
@@ -113,9 +113,9 @@ export function ReceiptsDrawer({
               Nothing yet. Every action you take shows up here, with its transactions and how each request was routed.
             </p>
           ) : (
-            <ol className="flex flex-col gap-5">
+            <ol className="flex flex-col divide-y divide-line">
               {receipts.map((r) => (
-                <li key={r.id} className="flex flex-col gap-2">
+                <li key={r.id} className="flex flex-col gap-3 py-5 first:pt-1">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="flex items-center gap-2 font-medium">
                       {!r.done && <LoaderCircle size={14} className="animate-spin" aria-label="In progress" />}

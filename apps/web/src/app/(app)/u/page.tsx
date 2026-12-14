@@ -44,7 +44,7 @@ function Profile({ name }: { name: string }) {
   return (
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h1 className="text-3xl font-bold tracking-[-0.035em]">{k.ensName}</h1>
+        <h1>{k.ensName}</h1>
         {k.problem ? (
           <p className="inline-flex items-center gap-1.5 text-sm text-danger">
             <ShieldAlert size={16} aria-hidden /> The public key log is broken: {k.problem}. Nothing can be shared with this name.

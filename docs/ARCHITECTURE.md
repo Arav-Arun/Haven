@@ -32,7 +32,8 @@ Dependencies only point down: `apps/*` â†’ `packages/ui`, `packages/platform` â†
 
 ## Request load and privacy
 
-- The public home page renders without loading the wallet, restoring a session, or contacting chain providers. The scroll animation encrypts example filenames locally.
+- The public home page renders without loading the wallet, restoring a session, or contacting chain providers. The static build computes padded sizes for the privacy example. Switching views, roles and expiry options only changes local display state.
+- Only sign-in and Settings load the wallet connectors. File browsing uses the on-device drive session.
 - The client merges identical pending reads within the batching window for each endpoint and isolation key. It caps concurrent HTTP reads at three per endpoint and key. Transport failures and provider rate limits move requests to the next configured endpoint. Oversized batches split into smaller ones.
 - Sign-in reads public registrations before requesting signatures and rescans the last 12 blocks plus new blocks afterward. Live lookups still check the registry and published key. A failed lookup stops sign-in and can be retried.
 - The API shares concurrent chain head requests and matching public registration reads. Each process keeps up to 32 successful 50,000-block pages of at most 256 KiB each for 60 seconds, excluding the recent 12-block window. Folder reads, membership checks and writes bypass this cache. Set `SEPOLIA_LOGS_RPC_URL` to a comma-separated list of providers that retain deployment history when the primary RPC limits log queries.
@@ -58,14 +59,18 @@ Batching reduces transactions for a group and makes the grouping public. The lim
 The registry keeps the last eight permission intervals per address. Older queries outside that window return
 false. A device can reuse previously validated, settled records from its local cache.
 
-The [deployment file](../contracts/deployments/sepolia.json) selects the implementation for new folders.
+[V2](https://sepolia.etherscan.io/address/0x4067c573F15DA831e91622691512ea54D74Ba807#code) was deployed at Sepolia block 12,338,303.
+The web client selects it for new folders only when the API advertises the same address as the
+[deployment file](../contracts/deployments/sepolia.json). Older APIs keep using the original registry.
 The API checks the ENS factory against the configured addresses. When version 2 is configured, the client
 checks the factory before batching. It keeps single writes for original folders. A failed batch is never replayed
 as a series of independent writes. See [deployment steps](setup.md#new-folder-implementation).
 
 ## Storage and live updates
 
-- The browser pads files up to 25 MiB into six ciphertext sizes. It reads the response incrementally, rejects oversized bodies and checks the final bucket size. A whole-folder download requests each distinct reference, including unreadable ones. At most three files are fetched and decrypted at a time per download. The finished files and ZIP can still take substantial memory.
+- Files up to 25 MiB use one padded object. Larger files, up to 256 MiB, use encrypted parts and an encrypted index. Older clients cannot open multipart files. Each part needs its own upload authorization or anonymous proof. Large transfers can take longer and the gateway can estimate size from request counts.
+- The browser checks each part before writing it. ZIP export streams to disk when the browser supports a save picker. Other browsers assemble a ZIP in memory. ZIP archives must stay below 4 GiB. Whole-folder exports request every distinct root, including unreadable files. Only readable indexes reveal their part references.
+- Operators can run multiple [read gateways](../apps/api/README.md#read-replicas) without relayer keys. Each tries up to four trusted Bee endpoints. A failed read can switch nodes before the response starts. Uploads and notifications still use the primary node.
 - The browser encrypts IndexedDB values using a non-extractable AES-GCM key. An insert-only operation resolves simultaneous first visits from multiple tabs. New records authenticate the database name, entry name and format version. Legacy values are upgraded on write. Sign-out clears session records, including the encrypted maintenance schedule. See [device risks](privacy.md#devices-and-releases).
 - A Swarm notification triggers a fresh Arkiv check. The app waits for all required sockets to open, then reconciles every two minutes. If connection setup stalls for ten seconds or a socket drops, it polls every 30 seconds. The API counts pending handshakes toward its connection limit. A connected socket alone cannot confirm end-to-end delivery.
 

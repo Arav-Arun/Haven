@@ -1,5 +1,3 @@
-"use client";
-
 import { haven } from "@haven/core";
 import { ArrowUp } from "lucide-react";
 import Link from "next/link";
@@ -8,7 +6,7 @@ import { HavenLogo } from "./landing/Logo";
 
 export function SiteFooter() {
   return (
-    <footer className="bg-[#0d1b33] text-white">
+    <footer className="bg-[#192324] text-white">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-4 px-5 py-6">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Link href="/" aria-label="Haven home" className="flex">
@@ -26,14 +24,13 @@ export function SiteFooter() {
           <a href="https://github.com/Arav-Arun/Haven" target="_blank" rel="noopener noreferrer" className="hover:text-white">
             Source code
           </a>
-          <button
-            type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: "instant" })}
+          <a
+            href="#top"
             className="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center gap-1.5 text-white"
           >
             <span className="max-sm:sr-only">Back to top</span>
             <ArrowUp size={16} aria-hidden />
-          </button>
+          </a>
         </nav>
       </div>
     </footer>

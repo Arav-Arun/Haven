@@ -23,6 +23,11 @@ each flow.
   Managers get `FS_v`. Owners seal their own copy with `HKDF(K, folder)`.
 - Files: padded to a bucket, AES-256-GCM with a random file key; the name, type, size and file key are sealed with the
   epoch key of the time of writing.
+- For files over 25 MiB the public reference points to a 64 KiB encrypted JSON array of ordered Swarm references.
+  Plaintext parts are 4 MiB minus 32 bytes except for the last part. The index and parts use fresh AES-GCM nonces
+  and the same random file key. Associated data is UTF-8 `haven/parts/v1/{size}/{index}`, with decimal byte size
+  and zero-based index, or `manifest` in place of the index. The client validates the count and lengths.
+  An interrupted upload can leave encrypted parts on Swarm, but no file record is published until all parts succeed.
 - Removal: revoke onchain, then version v+1 with copies for everyone left.
 
 ## Sharing (`stealth.ts`)

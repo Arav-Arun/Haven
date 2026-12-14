@@ -9,7 +9,8 @@ import { randomBytes } from "../crypto";
 import type { FileProof } from "../extras";
 import { driveOwner } from "../ens";
 import { epochAt, isExhausted } from "../epochs";
-import { decryptPadded, encryptPadded, MAX_FILE_BYTES } from "../padding";
+import { checkFileSize, contentBlob, openContent, storeContent } from "../file-content";
+import { MAX_FILE_BYTES } from "../padding";
 import { newFileId, openFileMeta, sealFileMeta, type FileMeta, type Roster } from "../records";
 import { downloadEncrypted, forEachFolderBlob, normalizeRef, uploadEncrypted } from "../swarm";
 import { scheduleOf } from "../validator";
@@ -18,7 +19,7 @@ import { madeBy, zkIdentity, type ZkWriteInfo } from "../zk";
 import type { ClientCore } from "./core";
 import { now, lower, ownerNameOf, type Holding, type FolderKeys, epochKeyFrom } from "./shared";
 import { zkFile, zkReady, zkUpload } from "./anonymous";
-import { latestRoster, readFolder } from "./folder-state";
+import { latestRoster, readFolder, readFolderSummary } from "./folder-state";
 import { ensureGas } from "./gas";
 import { holding } from "./holdings";
 import { ring } from "./live";
@@ -121,7 +122,7 @@ export async function uploadAnonymously(ctx: ClientCore, folder: Address, file: 
 /** An upload, signed by the member's key, or anonymous: proved to come from one of the folder's writers (zk.ts). */
 async function put(ctx: ClientCore, folder: Address, file: Blob, name: string, anonymous: boolean, onProgress?: (fraction: number) => void): Promise<FileEntry> {
   const f = getAddress(folder);
-  if (file.size > MAX_FILE_BYTES) throw new DriveError("TOO_LARGE", "Files can be up to 25 MB.");
+  checkFileSize(file.size);
   return ctx.receipts.run(anonymous ? `Upload ${name} anonymously` : `Upload ${name}`, async (step) => {
     const h = await holding(ctx, f);
     onProgress?.(0.05);
@@ -149,14 +150,22 @@ async function put(ctx: ClientCore, folder: Address, file: Blob, name: string, a
       .reduce<FileEntry | undefined>((newest, e) => (!newest || e.version > newest.version ? e : newest), undefined);
     const fileId = existing?.fileId ?? newFileId();
     const fileKey = randomBytes(32);
-    const plain = new Uint8Array(await file.arrayBuffer());
-    const padded = await encryptPadded(fileKey, plain);
+    const writer = privateKeyToAccount(h.key);
+    const putPart = zk
+      ? (bytes: Uint8Array) => zkUpload(ctx, h, zk, bytes, step)
+      : (bytes: Uint8Array) => uploadEncrypted(ctx.swarm(), writer, f, bytes, step, h.address);
     onProgress?.(0.25);
-    const swarmRef = zk
-      ? await zkUpload(ctx, h, zk, padded, step)
-      : await uploadEncrypted(ctx.swarm(), privateKeyToAccount(h.key), f, padded, step, h.address);
+    const swarmRef = await storeContent(file, fileKey, putPart, (fraction) => onProgress?.(0.25 + fraction * 0.44));
     onProgress?.(0.7);
-    const meta: FileMeta = { name, mime: file.type || "application/octet-stream", size: plain.length, fileKey };
+    if (file.size > MAX_FILE_BYTES) {
+      ctx.clearReadCaches();
+      const { reading } = await readFolderSummary(ctx, f, h, step);
+      if (reading.latestVersion !== v || (reading.refreshOpen && !manager) ||
+          isExhausted(schedule, now()) || epochAt(schedule, now()) !== epoch) {
+        throw new DriveError("REFRESH_PENDING", "Folder access changed during the upload. Refresh and try again.");
+      }
+    }
+    const meta: FileMeta = { name, mime: file.type || "application/octet-stream", size: file.size, fileKey };
     const sealed = await sealFileMeta(key, { folder: f, fileId, version: v, epoch, swarmRef }, meta);
     const keys = zk
       ? [await zkFile(ctx, zk, { folder: f, fileId, version: v, epoch, swarmRef, meta: sealed }, step)]
@@ -219,27 +228,44 @@ export async function download(ctx: ClientCore, file: FileEntry): Promise<Blob> 
   const { meta, record } = await cached(ctx, file);
   const h = await holding(ctx, getAddress(file.folder));
   const blob = await downloadEncrypted(ctx.swarm(), record.swarmRef, undefined, h.address);
-  const plain = await decryptPadded(meta.fileKey, blob);
-  return new Blob([plain as BlobPart], { type: meta.mime });
+  return contentBlob(meta, blob, (ref) => downloadEncrypted(ctx.swarm(), ref, undefined, h.address));
 }
 
-export async function downloadFolder(ctx: ClientCore, folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
+async function folderRoots(ctx: ClientCore, folder: Address) {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
   const files = await listFiles(ctx, f);
-  // Keep the request set independent of readability. Decrypt before fetching another blob.
+  // Request every distinct public root, even if we cannot decrypt its contents.
   const groups = new Map<Hex, FileEntry[]>();
   for (const file of files) {
     const ref = normalizeRef(file.swarmRef);
     if (!groups.has(ref)) groups.set(ref, []);
     if (file.readable) groups.get(ref)!.push(file);
   }
+  const get = (ref: Hex) => downloadEncrypted(ctx.swarm(), ref, undefined, h.address);
+  return { files, groups, get, h };
+}
+
+export async function* streamFolder(ctx: ClientCore, folder: Address, progress?: (fraction: number) => void) {
+  const { groups, get } = await folderRoots(ctx, folder);
+  let done = 0;
+  for (const [ref, entries] of groups) {
+    const root = await get(ref);
+    for (const file of entries) {
+      const { meta } = await cached(ctx, file);
+      yield { name: meta.name, chunks: openContent(meta, root, get) };
+    }
+    progress?.(++done / groups.size);
+  }
+}
+
+export async function downloadFolder(ctx: ClientCore, folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
+  const { files, groups, get, h } = await folderRoots(ctx, folder);
   const opened = new Map<FileEntry, { name: string; blob: Blob }>();
   await forEachFolderBlob(ctx.swarm(), [...groups.keys()], async (ref, sealed) => {
     for (const file of groups.get(ref)!) {
       const { meta } = await cached(ctx, file);
-      const plain = await decryptPadded(meta.fileKey, sealed);
-      opened.set(file, { name: meta.name, blob: new Blob([plain as BlobPart], { type: meta.mime }) });
+      opened.set(file, { name: meta.name, blob: await contentBlob(meta, sealed, get) });
     }
   }, onProgress, undefined, h.address);
 

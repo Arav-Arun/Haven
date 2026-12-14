@@ -108,6 +108,8 @@ if (!existing || (!recorded().driveRegistryV2Impl && process.argv.includes("--de
   const impl = getAddress(receipt.contractAddress);
   recordDeployment({
     driveRegistryV2Impl: impl,
+    driveRegistryV2ImplBlock: Number(receipt.blockNumber),
+    driveRegistryV2Tx: hash,
     driveRegistryImplBlock: recorded().driveRegistryImplBlock ?? Number(receipt.blockNumber),
   });
   log(`- deployed ${impl} in block ${receipt.blockNumber} — gas ${receipt.gasUsed} — https://sepolia.etherscan.io/tx/${hash}`);

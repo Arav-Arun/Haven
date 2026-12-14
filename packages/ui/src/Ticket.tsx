@@ -42,7 +42,7 @@ export function Ticket({
           title={`${address}: view on Etherscan`}
           className="group flex w-(--stub) shrink-0 flex-col items-center justify-center gap-1 px-1.5 text-stamp"
         >
-          <span className="text-[10px] font-medium uppercase leading-none tracking-[0.08em] opacity-70">No.</span>
+          <span className="text-[10px] font-medium leading-none opacity-70">No.</span>
           <span className="font-display text-[18px] font-bold leading-none tracking-[0.01em] [font-variant-numeric:tabular-nums] group-hover:underline">
             {ticketSerial(address)}
           </span>
@@ -50,7 +50,7 @@ export function Ticket({
         </a>
       ) : (
         <div className="flex w-(--stub) shrink-0 flex-col items-center justify-center gap-1 px-1.5 text-stamp" title={address}>
-          <span className="text-[10px] font-medium uppercase leading-none tracking-[0.08em] opacity-70">No.</span>
+          <span className="text-[10px] font-medium leading-none opacity-70">No.</span>
           <span className="font-display text-[18px] font-bold leading-none tracking-[0.01em] [font-variant-numeric:tabular-nums]">
             {ticketSerial(address)}
           </span>

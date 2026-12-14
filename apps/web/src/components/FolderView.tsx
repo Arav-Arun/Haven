@@ -19,7 +19,8 @@ import {
   Ticket,
   UploadDropzone,
   formatDate,
-  makeZip,
+  writeZip,
+  zipBlob,
   nowSeconds,
   useNow,
   type UploadItem,
@@ -35,7 +36,9 @@ import { AnonymousUploads, ProofDialog } from "./AnonymousUploads";
 /** The padded size anyone can see for an upload, read from its Swarm receipt step. */
 function paddedFor(receipts: Receipt[], ref: string): number | undefined {
   for (const r of receipts)
-    for (const s of r.steps) if (s.kind === "swarm" && s.ref.toLowerCase() === ref.toLowerCase()) return s.paddedBytes;
+    if (r.steps.some((s) => s.kind === "swarm" && s.ref.toLowerCase() === ref.toLowerCase())) {
+      return r.steps.reduce((total, s) => total + (s.kind === "swarm" ? s.paddedBytes : 0), 0);
+    }
   return undefined;
 }
 
@@ -278,7 +281,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
     <div className="flex flex-col gap-6">
       <Link
         href={backHref(f)}
-        className="-mb-2 inline-flex min-h-9 items-center gap-1.5 self-start rounded-full bg-white/70 py-1.5 pl-2.5 pr-3.5 text-sm font-medium text-muted ring-1 ring-ink/[0.06] transition-colors hover:bg-white hover:text-ink"
+        className="-mb-2 inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg py-1.5 pr-3.5 text-sm font-medium text-muted transition-colors hover:bg-white hover:text-ink"
       >
         <ArrowLeft size={16} aria-hidden /> Back
       </Link>
@@ -297,7 +300,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
         <details className="relative" onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
         }}>
-          <summary aria-label="Folder options" className="flex min-h-10 cursor-pointer list-none items-center rounded-full border border-line bg-card px-3 hover:bg-action-soft [&::-webkit-details-marker]:hidden">
+          <summary aria-label="Folder options" className="flex min-h-10 cursor-pointer list-none items-center rounded-[10px] border border-line bg-card px-3 hover:bg-action-soft [&::-webkit-details-marker]:hidden">
             <MoreHorizontal size={19} aria-hidden />
           </summary>
           <div className="absolute right-0 top-full z-20 mt-2 grid min-w-48 rounded-xl border border-line bg-card p-1.5 shadow-lg"
@@ -319,9 +322,26 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
                 setZipError(null);
                 setZipProgress(0);
                 try {
-                  const all = await client.downloadFolder(folder, setZipProgress);
-                  saveBlob(await makeZip(all), `${f.displayName}.zip`);
+                  const name = f.displayName.replace(/[\/]/g, "_") + ".zip";
+                  const files = client.streamFolder(folder, setZipProgress);
+                  const picker = window as Window & {
+                    showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
+                  };
+                  if (picker.showSaveFilePicker) {
+                    const handle = await picker.showSaveFilePicker({ suggestedName: name });
+                    const sink = await handle.createWritable();
+                    try {
+                      await writeZip(files, (part) => sink.write(part as Uint8Array<ArrayBuffer>));
+                      await sink.close();
+                    } catch (error) {
+                      await sink.abort().catch(() => {});
+                      throw error;
+                    }
+                  } else {
+                    saveBlob(await zipBlob(files), name);
+                  }
                 } catch (error) {
+                  if (error instanceof DOMException && error.name === "AbortError") return;
                   setZipError(error);
                 } finally {
                   setZipProgress(null);

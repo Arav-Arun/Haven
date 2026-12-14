@@ -25,7 +25,7 @@ export const metadata: Metadata = {
   },
 };
 
-export const viewport: Viewport = { themeColor: "#eef3fa", width: "device-width", initialScale: 1, viewportFit: "cover" };
+export const viewport: Viewport = { themeColor: "#f7f9f8", width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -35,7 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <meta name="referrer" content="no-referrer" />
         </head>
       )}
-      <body className="min-h-dvh font-sans antialiased">
+      <body id="top" className="min-h-dvh font-sans antialiased">
         {children}
       </body>
     </html>

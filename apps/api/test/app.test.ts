@@ -126,7 +126,7 @@ describe("api", () => {
 
   it("serves its public config and health", async () => {
     const res = await api.app.request("/config");
-    expect(await res.json()).toEqual({ relayer: privateKeyToAccount(relayerKey).address, roomPowDifficulty: 16, dripBatchSeconds: 600, doorbell: null });
+    expect(await res.json()).toEqual({ driveRegistryV2Impl: haven.driveRegistryV2Impl, relayer: privateKeyToAccount(relayerKey).address, roomPowDifficulty: 16, dripBatchSeconds: 600, doorbell: null });
     expect((await api.app.request("/health")).status).toBe(200);
   });
 

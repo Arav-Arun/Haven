@@ -111,6 +111,7 @@ import {
   type Transport,
 } from "viem";
 import { normalize } from "viem/ens";
+import { attachReads } from "./gateway";
 import { registrationLogs, type RpcCall } from "./registration-logs";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
@@ -127,6 +128,7 @@ export interface ApiEnv {
   /** Optional: where /arkiv-rpc goes when the keyed endpoint refuses (an access key's quota runs out), e.g. the public one. */
   ARKIV_FALLBACK_RPC_URL: string;
   BEE_URL: string;
+  BEE_READ_URLS?: string;
   POSTAGE_BATCH_ID: string;
   ROOM_POW_DIFFICULTY: number;
   DRIP_SEPOLIA_WEI: bigint;
@@ -153,6 +155,7 @@ export function readEnv(source: Record<string, string | undefined>): ApiEnv {
     ARKIV_ACCESS_KEY: need("ARKIV_ACCESS_KEY"),
     ARKIV_FALLBACK_RPC_URL: source.ARKIV_FALLBACK_RPC_URL ?? "",
     BEE_URL: need("BEE_URL"),
+    BEE_READ_URLS: source.BEE_READ_URLS,
     // Empty while a new Bee node is still syncing: everything else works, and uploads say storage isn't ready yet.
     POSTAGE_BATCH_ID: source.POSTAGE_BATCH_ID ?? "",
     ROOM_POW_DIFFICULTY: Number(need("ROOM_POW_DIFFICULTY")),
@@ -355,6 +358,7 @@ export function createApi(env: ApiEnv) {
 
   app.get("/config", async (c) =>
     c.json<ApiInfo>({
+      driveRegistryV2Impl: haven.driveRegistryV2Impl,
       relayer: relayer.address,
       roomPowDifficulty: env.ROOM_POW_DIFFICULTY,
       dripBatchSeconds: env.DRIP_BATCH_SECONDS,
@@ -636,27 +640,7 @@ export function createApi(env: ApiEnv) {
     }
   });
 
-  // Read-only Swarm gateway: the Bee node itself stays private (anyone who could reach its API could spend our
-  // postage batch). Only padded ciphertext lives there; nothing is logged.
-  const bytes = async (c: Context, method: "GET" | "HEAD") => {
-    const ref = c.req.param("ref") ?? "";
-    if (!/^[0-9a-f]{64}([0-9a-f]{64})?$/i.test(ref)) return c.json({ error: { code: "NOT_FOUND", message: "not a Swarm reference" } }, 404);
-    let upstream: Response;
-    try {
-      upstream = await fetch(`${env.BEE_URL.replace(/\/+$/, "")}/bytes/${ref}`, { method, signal: AbortSignal.timeout(60_000) });
-    } catch {
-      return fail(c, new DriveError("NETWORK", "the storage node didn't answer"));
-    }
-    const headers = new Headers({
-      "content-type": "application/octet-stream",
-      "cache-control": upstream.status === 200 ? "public, max-age=31536000, immutable" : "no-store",
-    });
-    const length = upstream.headers.get("content-length");
-    if (length) headers.set("content-length", length);
-    return new Response(method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
-  };
-  app.get("/bytes/:ref", (c) => bytes(c, "GET"));
-  app.on("HEAD", "/bytes/:ref", (c) => bytes(c, "HEAD"));
+  attachReads(app, env);
 
   const storageReady = () => {
     if (!env.POSTAGE_BATCH_ID) throw new DriveError("NETWORK", "File storage is still being set up. Try uploading again in a few minutes.");

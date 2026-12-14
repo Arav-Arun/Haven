@@ -104,6 +104,9 @@ class Client implements HavenClient {
   download(file: FileEntry): Promise<Blob> {
     return files.download(this.ctx, file);
   }
+  streamFolder(folder: Address, onProgress?: (fraction: number) => void) {
+    return files.streamFolder(this.ctx, folder, onProgress);
+  }
   downloadFolder(folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
     return files.downloadFolder(this.ctx, folder, onProgress);
   }

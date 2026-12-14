@@ -9,7 +9,8 @@
 | Arkiv, `haven.file` → `meta` | File name, type, real size and file key | Nothing: sealed to members holding that epoch's key |
 
 - **Field holding the Swarm reference:** `haven.file.swarmRef`.
-- **Padding:** every upload is exactly 64 KB, 256 KB, 1 MB, 4 MB, 16 MB or 32 MB, so real sizes don't leak.
+- Each encrypted object is padded to 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB or 32 MiB. Above 25 MiB,
+  `swarmRef` points to an encrypted index. Traffic volume can reveal approximate file sizes.
 - **Plain Swarm references, on purpose.** An encrypted Swarm reference contains its own key, and Arkiv is public, so
   storing one would publish the key. Our own encryption keeps the key inside the sealed `meta` instead.
 

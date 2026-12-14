@@ -1,8 +1,7 @@
 # Haven API (`apps/api`)
 
 A small Hono server (`src/app.ts`, `createApi`) with one key, the **relayer**. The relayer holds `ROLE_REGISTRAR` on
-the registries of `haven.eth` and `rooms.haven.eth`, and nothing else. It never sees a file, a name or a key in
-the clear. It keeps only in-memory rate-limit counters, which reset on their own, and logs nothing about users.
+the registries of `haven.eth` and `rooms.haven.eth`, and nothing else. It sees claimed ENS names and upload authorizations. File names, contents and decryption keys stay encrypted. It keeps only in-memory rate-limit counters, which reset on their own, and logs nothing about users.
 
 Everything it does can also be done without it:
 - **Names, rooms and gas:** users with their own `.eth` name and gas don't need `/claim`, `/room` or `/drip`.
@@ -35,10 +34,24 @@ same definitions.
 
 ## Configuration
 
-`apps/api/.env.example` lists every setting. The server refuses to start without them.
+`apps/api/.env.example` lists every setting. The full API requires relayer settings. Read replicas need only their endpoints and port.
 
-**Addresses** come from `@haven/core` (`contracts/deployments/sepolia.json`), so run
-`pnpm --filter @haven/core bootstrap` first.
+The API uses the addresses in `contracts/deployments/sepolia.json`. Rebuild after regenerating the client.
+The full API advertises its V2 implementation at `/config`.
+
+## Read replicas
+
+Start one or more stateless gateways behind a load balancer. Supply the settings in the process environment.
+Gateway mode skips the local environment file and needs no signing keys, postage or RPC credentials.
+
+```sh
+API_MODE=gateway PORT=8788 HOST=127.0.0.1 BEE_URL=http://127.0.0.1:1633 \
+  BEE_READ_URLS=http://127.0.0.1:2633 pnpm --filter @haven/api start
+```
+
+- Set `NEXT_PUBLIC_BEE_URL` to the load balancer. Use `GET /health` for liveness. Only `GET` and `HEAD` on `/bytes/:ref` can reach Bee.
+- Use trusted endpoints. The gateway rotates reads across the primary and up to three other nodes. Each replica admits 64 active reads. Extra requests receive HTTP 503. A miss or failed connection tries the next node before streaming starts. This does not create extra copies or purchase postage.
+- Keep a single full API for uploads, notifications and sponsored transactions. Its quotas, proof replay checks and transaction queues are in memory. More write replicas need shared counters, replay protection and coordinated signer nonces.
 
 ## Run, test, deploy
 

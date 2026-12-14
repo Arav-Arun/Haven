@@ -2430,6 +2430,9 @@ export const sepoliaDeployment = {
     "appResolver": "0x1162Fc8f4713F684e3c9864402606CC20e81E2D5",
     "roomsRegistry": "0x951D7D861710dcb645013eD1Fb3A0589980174db",
     "relayer": "0xc09b72D5DceF2eE9716b91CEfb14Bd06D2856969",
-    "deployer": "0x03E0eab0E4AeA87F9bff8CA2923ab748D820Da9c"
+    "deployer": "0x03E0eab0E4AeA87F9bff8CA2923ab748D820Da9c",
+    "driveRegistryV2Impl": "0x4067c573F15DA831e91622691512ea54D74Ba807",
+    "driveRegistryV2ImplBlock": 12338303,
+    "driveRegistryV2Tx": "0x4eaeddf1fc77c87bdc711ce7443b68518bf27889f1ebd0e800dc5a63b76cf798"
   }
 } as const;

@@ -99,7 +99,8 @@ export function PublicViewPanel({
             ))}
           </ul>
 
-          <h3 className="mt-2 text-sm font-medium">Swarm chunks ({view.swarm.length})</h3>
+          <h3 className="mt-2 text-sm font-medium">Swarm references with known sizes ({view.swarm.length})</h3>
+          <p className="text-sm text-muted">For large files, the size shown is the encrypted index. The file parts are listed inside it.</p>
           <ul className="flex flex-col gap-1 text-sm">
             {view.swarm.map((s) => (
               <li key={s.ref} className="flex justify-between gap-3">

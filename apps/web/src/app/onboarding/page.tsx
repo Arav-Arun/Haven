@@ -10,19 +10,19 @@ import { useAccount, useSignMessage } from "wagmi";
 import { ConnectWallet, useWalletKind } from "@/components/ConnectWallet";
 import { config } from "@/lib/config";
 import { useDrive } from "@/lib/drive";
-import { HavenLine } from "@/components/landing/Logo";
+import { HavenLogo } from "@/components/landing/Logo";
 
 function Step({ n, title, done, active, children }: { n: number; title: string; done: boolean; active: boolean; children?: ReactNode }) {
   return (
-    <li className="flex gap-3 py-3 first:pt-0 last:pb-0 sm:gap-4">
+    <li className="flex gap-3 py-4 first:pt-0 last:pb-0 sm:gap-4">
       <span
-        className={`flex size-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${active || done ? "border-[#2563eb] bg-[#2563eb] text-white" : "border-[#d6e1f2] bg-white text-[#7890b3]"}`}
+        className={`flex size-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${active || done ? "border-action bg-action text-white" : "border-line bg-paper text-muted"}`}
         aria-hidden
       >
         {done ? <Check size={14} /> : n}
       </span>
       <div className="min-w-0 flex-1 pt-1">
-        <h2 className={`text-base font-semibold ${active || done ? "text-[#0d1b33]" : "text-[#71829d]"}`}>
+        <h2 className={`text-base font-medium ${active || done ? "text-ink" : "text-muted"}`}>
           {title}
           {done && <span className="sr-only"> (done)</span>}
           {active && !done && <span className="sr-only"> (current step)</span>}
@@ -211,12 +211,20 @@ export default function Onboarding() {
   const walletReady = isConnected && kind === "eoa";
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-linear-to-b from-[#cfe1fc] via-[#eaf2fe] to-[#f3f7fd] px-4 py-5 text-[#0d1b33]">
-      <main className="w-full max-w-lg">
-        <Link href="/" aria-label="Haven home" className="mx-auto block w-fit">
-          <HavenLine size={40} className="block" />
+    <div className="grid min-h-dvh bg-card lg:grid-cols-2">
+      <aside className="relative m-4 hidden overflow-hidden rounded-2xl bg-[#e8eff5] bg-[url(/haven-folder.webp)] bg-cover bg-bottom lg:block">
+        <div className="absolute inset-x-0 top-[18%] px-10 text-center">
+          <h2 className="text-[clamp(40px,4.5vw,76px)] leading-[1.04] tracking-[-0.055em]">
+            Share a folder.<br />Set an <em className="font-serif">end date.</em>
+          </h2>
+        </div>
+      </aside>
+      <main className="mx-auto w-full max-w-[510px] self-center px-6 py-6 sm:px-9">
+        <Link href="/" aria-label="Haven home" className="inline-flex">
+          <HavenLogo size={32} />
         </Link>
-        <h1 className="mt-3 text-center text-3xl font-bold tracking-tight sm:text-4xl">Sign in to Haven</h1>
+        <h1 className="mt-7 text-4xl font-medium tracking-[-0.045em] sm:text-[42px]">Sign in to Haven</h1>
+        <p className="mt-3 text-base text-muted">Use your wallet to unlock your encrypted files on this device.</p>
         {!restoring && !client && (
           <div role="status" className="mt-7 rounded-xl border border-[#e6d8b7] bg-[#faf6eb] px-4 py-3 text-sm text-[#765922]">
             <p className="font-semibold">Haven isn&apos;t fully set up yet</p>
@@ -224,8 +232,8 @@ export default function Onboarding() {
             <details className="mt-2 text-xs"><summary className="cursor-pointer font-medium">Technical details</summary><p className="mt-2 break-words">{unavailable ?? "No client."}</p></details>
           </div>
         )}
-        <section aria-label="Sign-in steps" className="mt-5 rounded-[22px] border border-white bg-white/90 p-5 shadow-[0_20px_50px_-30px_rgb(28_64_140_/_0.25)] sm:p-6">
-          <ol className="divide-y divide-[#e8eef7]">
+        <section aria-label="Sign-in steps" className="mt-7 border-t border-line pt-5">
+          <ol className="divide-y divide-line">
             <Step n={1} title="Connect your wallet" active={!signedIn && !walletReady} done={signedIn || walletReady}>
               {!signedIn && <ConnectWallet kind={kind} />}
             </Step>

@@ -32,8 +32,9 @@ function fakeAnon(network: PrivateNetwork, answer: (method: string) => Response)
 const ok = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
 
 describe("anonTransport", () => {
-  it("sends JSON-RPC through the isolated fetch and records an anon route", async () => {
+  it("records a private route when the isolated fetch is still connecting", async () => {
     const { anon, sent } = fakeAnon("nym", () => ok("0x10"));
+    anon.status = () => ({ network: "nym", state: "connecting" });
     const routes: RouteStep[] = [];
     const client = createPublicClient({
       chain: sepolia,

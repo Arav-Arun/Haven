@@ -252,7 +252,9 @@ export function anonTransport(options: AnonTransportOptions): CustomTransport {
           options.onRoute?.({
             kind: "route",
             label: method,
-            route: reachable && isAnonymous(status) ? "anon" : "direct",
+            // The worker waits for its connection and fails closed. A connecting
+            // worker never sends this RPC directly.
+            route: reachable && status.network !== "off" ? "anon" : "direct",
             network: status.network,
             ...(options.isolationKey ? { isolationKey: options.isolationKey } : {}),
           });

@@ -9,7 +9,7 @@ import { randomBytes } from "../crypto";
 import { createLinkName, labelId, mountFolder } from "../ens";
 import { driveRegistryAbi } from "../generated";
 import { checkUserLabel, nameNode } from "../naming";
-import { decryptPadded } from "../padding";
+import { contentBlob } from "../file-content";
 import { openLinkBundle, sealLinkBundle } from "../records";
 import { downloadEncrypted } from "../swarm";
 
@@ -73,8 +73,7 @@ export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file:
     async download() {
       if (expiresAt <= now()) throw new DriveError("EXPIRED", "This link has ended.");
       const sealed = await downloadEncrypted(ctx.swarm(), bundle.swarmRef);
-      const plain = await decryptPadded(bundle.fileKey, sealed);
-      return new Blob([new Uint8Array(plain)], { type: bundle.mime });
+      return contentBlob(bundle, sealed, (ref) => downloadEncrypted(ctx.swarm(), ref));
     },
   };
 }

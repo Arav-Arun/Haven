@@ -1,5 +1,4 @@
-// A minimal ZIP writer (stored, no compression) for "Download folder". Encrypted files don't compress anyway, and
-// this keeps the decrypted folder on the device without pulling in a library.
+// ZIP32 with stored entries and data descriptors. Decrypted bytes stay on this device.
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -11,8 +10,8 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-export function crc32(data: Uint8Array): number {
-  let c = 0xffffffff;
+export function crc32(data: Uint8Array, previous = 0): number {
+  let c = previous ^ 0xffffffff;
   for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]!) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -25,68 +24,107 @@ function dosTime(d: Date) {
 }
 
 /** Makes names unique and safe as paths inside the archive. */
-function safeNames(names: string[]): string[] {
-  const seen = new Map<string, number>();
-  return names.map((raw) => {
-    const base = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/^\.+/, "_") || "file";
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    if (!n) return base;
-    const dot = base.lastIndexOf(".");
-    return dot > 0 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`;
-  });
+function safeName(raw: string, seen: Set<string>): string {
+  const base = raw.trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/^\.+/, "_").trim() || "file";
+  const dot = base.lastIndexOf(".");
+  let name = base;
+  for (let i = 1; seen.has(name.toLowerCase()); i++) {
+    name = dot > 0 ? `${base.slice(0, dot)} (${i})${base.slice(dot)}` : `${base} (${i})`;
+  }
+  seen.add(name.toLowerCase());
+  return name;
 }
 
-export async function makeZip(files: Map<string, Blob>, when = new Date()): Promise<Blob> {
+type ZipFile = { name: string; chunks: AsyncIterable<Uint8Array> };
+type Sink = (data: Uint8Array) => Promise<void>;
+
+/** Write the central directory last so neither a file nor its checksum needs to be buffered. */
+export async function writeZip(files: AsyncIterable<ZipFile>, write: Sink, when = new Date()) {
   const enc = new TextEncoder();
   const { time, date } = dosTime(when);
-  const names = safeNames([...files.keys()]);
-  const blobs = [...files.values()];
-  const parts: BlobPart[] = [];
-  const central: Uint8Array<ArrayBuffer>[] = [];
+  const seen = new Set<string>();
+  const central: Uint8Array[] = [];
   let offset = 0;
-
-  for (let i = 0; i < blobs.length; i++) {
-    const name = enc.encode(names[i]!);
-    const data = new Uint8Array(await blobs[i]!.arrayBuffer());
-    const crc = crc32(data);
-
+  for await (const file of files) {
+    const name = enc.encode(safeName(file.name, seen));
+    if (name.length > 65535 || seen.size >= 65535) throw new Error("Too many entries or a file name is too long for ZIP.");
+    let crc = 0;
+    let size = 0;
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
-    local.setUint16(6, 0x0800, true); // UTF-8 names
+    local.setUint16(6, 0x0808, true); // UTF-8 names, sizes and CRC follow the data
     local.setUint16(8, 0, true); // stored
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
-    local.setUint32(14, crc, true);
-    local.setUint32(18, data.length, true);
-    local.setUint32(22, data.length, true);
     local.setUint16(26, name.length, true);
-    parts.push(local.buffer, name, data);
+    await write(new Uint8Array(local.buffer));
+    await write(name);
+    for await (const data of file.chunks) {
+      size += data.length;
+      if (offset + 30 + name.length + size + 16 >= 0xffffffff) throw new Error("This ZIP exceeds 4 GiB.");
+      crc = crc32(data, crc);
+      await write(data);
+    }
+    const descriptor = new DataView(new ArrayBuffer(16));
+    descriptor.setUint32(0, 0x08074b50, true);
+    descriptor.setUint32(4, crc, true);
+    descriptor.setUint32(8, size, true);
+    descriptor.setUint32(12, size, true);
+    await write(new Uint8Array(descriptor.buffer));
 
     const c = new DataView(new ArrayBuffer(46));
     c.setUint32(0, 0x02014b50, true);
     c.setUint16(4, 20, true);
     c.setUint16(6, 20, true);
-    c.setUint16(8, 0x0800, true);
+    c.setUint16(8, 0x0808, true);
     c.setUint16(10, 0, true);
     c.setUint16(12, time, true);
     c.setUint16(14, date, true);
     c.setUint32(16, crc, true);
-    c.setUint32(20, data.length, true);
-    c.setUint32(24, data.length, true);
+    c.setUint32(20, size, true);
+    c.setUint32(24, size, true);
     c.setUint16(28, name.length, true);
     c.setUint32(42, offset, true);
     central.push(new Uint8Array(c.buffer), name);
-    offset += 30 + name.length + data.length;
+    offset += 30 + name.length + size + 16;
   }
 
   const centralSize = central.reduce((n, p) => n + p.length, 0);
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, blobs.length, true);
-  end.setUint16(10, blobs.length, true);
+  end.setUint16(8, seen.size, true);
+  end.setUint16(10, seen.size, true);
   end.setUint32(12, centralSize, true);
   end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+  if (offset + centralSize + 22 >= 0xffffffff) throw new Error("This ZIP exceeds 4 GiB.");
+  for (const part of central) await write(part);
+  await write(new Uint8Array(end.buffer));
+}
+
+export async function zipBlob(files: AsyncIterable<ZipFile>, when = new Date()): Promise<Blob> {
+  const parts: BlobPart[] = [];
+  await writeZip(files, async (part) => { parts.push(new Blob([part as BlobPart])); }, when);
+  return new Blob(parts, { type: "application/zip" });
+}
+
+export function makeZip(files: Map<string, Blob>, when = new Date()): Promise<Blob> {
+  async function* source() {
+    for (const [name, blob] of files) {
+      async function* chunks() {
+        const reader = blob.stream().getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) return;
+            yield value;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      yield { name, chunks: chunks() };
+    }
+  }
+  return zipBlob(source(), when);
 }

@@ -13,7 +13,7 @@ export function BackButton({ fallback, className = "" }: { fallback: string; cla
     <button
       type="button"
       onClick={() => (window.history.length > 1 ? router.back() : router.push(fallback))}
-      className={`inline-flex min-h-9 items-center gap-1.5 self-start rounded-full bg-white/70 py-1.5 pl-2.5 pr-3.5 text-sm font-medium text-muted ring-1 ring-ink/[0.06] transition-colors hover:bg-white hover:text-ink ${className}`}
+      className={`inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg py-1.5 pr-3.5 text-sm font-medium text-muted transition-colors hover:bg-white hover:text-ink ${className}`}
     >
       <ArrowLeft size={16} aria-hidden /> Back
     </button>

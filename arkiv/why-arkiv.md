@@ -26,7 +26,7 @@ database we run.
 
 | Data | Where | Why |
 |---|---|---|
-| File contents | Swarm | Entities hold up to 128 KiB; files go up to 25 MB. Arkiv holds the pointer and sealed metadata |
+| File contents | Swarm | Entities hold up to 128 KiB; Haven supports files up to 256 MiB. Arkiv holds the pointer and sealed metadata |
 | Roles and role history | ENSv2 on Sepolia (`DriveRegistry`) | Permissions belong to the folder's ENS name; any app can call `wasAllowed(account, role, t)` |
 | Private keys | The user's device | Derived in the browser from one wallet signature, never sent anywhere |
 | Arkiv access key | Our API (`/arkiv-rpc`) | Arkiv's guidance is not to ship it in a browser bundle |
