@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
-import { PullUpFooter } from "@/components/SiteFooter";
+import { SiteFooter } from "@/components/SiteFooter";
 
-/** Share links: the same footer as every other page. */
 export default function Layout({ children }: { children: ReactNode }) {
-  return <PullUpFooter>{children}</PullUpFooter>;
+  return (
+    <>
+      <div className="page-surface">{children}</div>
+      <SiteFooter />
+    </>
+  );
 }

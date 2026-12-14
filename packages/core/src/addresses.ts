@@ -16,8 +16,10 @@ export const ensv2 = sepoliaDeployment.ensv2;
 
 /** Our deployments. Missing until the matching step has deployed them. */
 export interface HavenDeployment {
-  /** DriveRegistry implementation behind every folder and room proxy. */
+  /** Original DriveRegistry implementation. Keep this address for existing proxies. */
   driveRegistryImpl?: Address;
+  /** Optional deployment with atomic team changes. Only new proxies use this implementation. */
+  driveRegistryV2Impl?: Address;
   /** Subregistry of haven.eth (user names). */
   appRegistry?: Address;
   /** Subregistry of rooms.haven.eth (unlinked rooms). */
@@ -33,6 +35,10 @@ export interface HavenDeployment {
 }
 
 export const haven: HavenDeployment = sepoliaDeployment.haven as HavenDeployment;
+
+export function newDriveImplementation(deployment = haven): Address {
+  return deployment.driveRegistryV2Impl ?? requireDeployed("driveRegistryImpl", deployment);
+}
 
 export function requireDeployed(
   name: "driveRegistryImpl" | "appRegistry" | "roomsRegistry" | "appResolver" | "relayer" | "deployer",

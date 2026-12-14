@@ -26,6 +26,8 @@ import {
 import {
   downloadEncrypted,
   downloadFolderBlobs,
+  forEachFolderBlob,
+  MAX_UPLOAD_BYTES,
   normalizeRef,
   signUpload,
   uploadEncrypted,
@@ -247,6 +249,41 @@ describe("swarm client", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+
+  it("cancels overflowing Bee streams with and without a declared length", async () => {
+    for (const length of [null, PAD_BUCKETS[0], MAX_UPLOAD_BYTES + 1]) {
+      let cancelled = false;
+      let chunks = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(1024 * 1024));
+          chunks++;
+        },
+        cancel() { cancelled = true; },
+      });
+      const directFetch = async () => new Response(stream, { headers: length ? { "content-length": String(length) } : {} });
+      await expect(downloadEncrypted({ apiUrl: base, beeUrl: base, anon: anon(false), directFetch }, toHex(randomBytes(32)))).rejects.toThrow();
+      expect(cancelled).toBe(true);
+      expect(chunks).toBeLessThanOrEqual(length ? 2 : 34);
+    }
+  });
+
+  it("bounds folder work through decryption, deduplicates and omits credentials", async () => {
+    const refs = Array.from({ length: 9 }, () => toHex(randomBytes(32)));
+    let active = 0, peak = 0, done = 0;
+    const directFetch = async (_: unknown, init?: RequestInit) => {
+      expect(init).toMatchObject({ credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
+      peak = Math.max(peak, ++active);
+      return new Response(new Uint8Array(PAD_BUCKETS[0]));
+    };
+    await forEachFolderBlob({ apiUrl: base, beeUrl: base, anon: anon(false), directFetch }, [...refs, ...refs], async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      active--;
+      done++;
+    }, undefined, undefined, undefined, 100);
+    expect(peak).toBe(3);
+    expect(done).toBe(refs.length);
   });
 
   it("refuses unpadded uploads, odd-sized downloads, missing blobs and unauthorised uploads", async () => {

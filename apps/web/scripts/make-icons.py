@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Haven's icons: its mark (a shield holding a database over linked blocks) as monochrome line art.
 
-The mark is kept once, as apps/web/public/haven-mark.webp: white on transparent, square, 512 px. Every icon is that
+The mark is kept once, as apps/web/public/haven-mark.webp: white on transparent, square, 512 px. Each home-screen icon is that
 mark in the site's ink colour (#0d1b33), the way components/landing/Logo.tsx draws it: on the page colour for the
-home-screen icons, on transparent for the favicon. Outputs are committed.
+home-screen icons. Render the browser icon with node apps/web/scripts/make-favicon.mjs.
 
   python3 apps/web/scripts/make-icons.py                      # redraw the icons from haven-mark.webp
   python3 apps/web/scripts/make-icons.py --from <black-on-white.png>   # replace the mark first, then redraw
@@ -39,11 +39,11 @@ INK = (0x0D, 0x1B, 0x33, 255)  # the site's text colour
 PAPER = (0xEE, 0xF3, 0xFA, 255)  # the site's page colour
 
 
-def icon(size: int, mark_share: float, background: bool) -> Image.Image:
+def icon(size: int, mark_share: float) -> Image.Image:
     """The monochrome mark in ink, centred: on the page colour for home-screen icons (platforms need an opaque
-    square and round it themselves), on transparent for the favicon. Drawn at 4x, then scaled down for smooth edges."""
+    square and round it themselves). Drawn at 4x, then scaled down for smooth edges."""
     s = size * 4
-    out = Image.new("RGBA", (s, s), PAPER if background else (0, 0, 0, 0))
+    out = Image.new("RGBA", (s, s), PAPER)
     mark = Image.open(MARK).convert("RGBA")
     m = round(s * mark_share)
     out.paste(Image.new("RGBA", (m, m), INK), ((s - m) // 2, (s - m) // 2), mark.getchannel("A").resize((m, m), Image.LANCZOS))
@@ -53,11 +53,10 @@ def icon(size: int, mark_share: float, background: bool) -> Image.Image:
 def main() -> None:
     if "--from" in sys.argv:
         mark_from(Path(sys.argv[sys.argv.index("--from") + 1])).save(MARK, "WEBP", lossless=True, method=6)
-    icon(512, 0.62, True).save(WEB / "icon-512.png", optimize=True)
-    icon(192, 0.62, True).save(WEB / "icon-192.png", optimize=True)
-    icon(512, 0.5, True).save(WEB / "icon-maskable-512.png", optimize=True)  # inside the maskable safe zone
-    icon(180, 0.6, True).save(WEB / "apple-touch-icon.png", optimize=True)
-    icon(64, 0.9, False).save(WEB / "favicon.png", optimize=True)
+    icon(512, 0.62).save(WEB / "icon-512.png", optimize=True)
+    icon(192, 0.62).save(WEB / "icon-192.png", optimize=True)
+    icon(512, 0.5).save(WEB / "icon-maskable-512.png", optimize=True)  # inside the maskable safe zone
+    icon(180, 0.6).save(WEB / "apple-touch-icon.png", optimize=True)
 
 if __name__ == "__main__":
     main()

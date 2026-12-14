@@ -13,7 +13,8 @@ each flow.
 - A folder is a `DriveRegistry` proxy, registered as `f-<random>.<parent name>`; groups are `g-<random>`; rooms are
   `r-<random>.rooms.haven.eth` with root `K_room[n]`.
 - Roles: viewer `1<<40`, editor `+1<<44`, manager `+1<<48` and the admin bits. `grantRolesUntil` ends them on time;
-  `wasAllowed(account, roles, t)` answers for any past time.
+  `wasAllowed(account, roles, t)` checks the eight most recent intervals per address. Older times outside
+  that history return false. See [registry versions](ARCHITECTURE.md#registry-versions).
 
 ## Encryption (`epochs.ts`, `keycopies.ts`, `records.ts`, `padding.ts`)
 - Each version v of a folder: secret `FS_v`, start `t0`, epoch length (1 hour; 1 minute in demo mode).
@@ -69,8 +70,8 @@ each flow.
 - Topic `HKDF(E_v[epoch], "doorbell/<folder>")`; GSOC key mined towards our Bee overlay; payload `{type, arkivKey}`
   sealed and padded to 256 bytes; SOC signed with EIP-191 over `keccak256(id ‖ BMT address)`.
 - Writers ring on upload, share and key refresh (a refresh rings the old topic). Members subscribe to the current and
-  next epoch's topics and resubscribe at each epoch end; every ring is checked by re-reading Arkiv. No config or a
-  dropped socket: re-read Arkiv every 30 s.
+  next epoch’s topics and resubscribe at each epoch end. Clients validate notifications against Arkiv and
+  reconcile every two minutes while connected. Without a connection, clients poll every 30 seconds.
 
 ## Add-on Z1: anonymous writes (`zk.ts`)
 - Each writer (K, K_room or a stealth member S) derives a Semaphore v4 identity `HKDF(key, "haven/zk-identity/<folder>")`

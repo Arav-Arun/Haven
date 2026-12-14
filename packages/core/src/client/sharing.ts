@@ -6,7 +6,7 @@ import { getAddress, isAddress, isAddressEqual } from "viem";
 
 import type { ClientCore } from "./core";
 import { now, normName, shareGas, kindOf, GROUP_RULE, INHERITED, type Holding } from "./shared";
-import { getFolder, latestRoster, readFolder } from "./folder-state";
+import { getFolder, latestRoster, readFolderSummary } from "./folder-state";
 import { ensureGas, topUpLater } from "./gas";
 import { holding } from "./holdings";
 import { propagate } from "./inherit";
@@ -27,7 +27,7 @@ export async function share(ctx: ClientCore, folder: Address, recipient: string,
     // Gas is checked (and, if short, asked for) while the folder and the recipient's key are read, not after.
     const gas = ensureGas(ctx, h, shareGas(opts.role, 1), step);
     gas.catch(() => undefined); // awaited in addMembers; this only keeps an early failure from being reported as unhandled
-    const fk = await readFolder(ctx, f, h, step);
+    const fk = await readFolderSummary(ctx, f, h, step);
     const current = await latestRoster(ctx, f, fk, h);
     if (!current) throw new DriveError("NOT_AUTHORIZED", "Only managers can share this folder.");
     after.group = kindOf(fk.info?.e ?? h.ensName ?? "") === "group";
@@ -50,7 +50,7 @@ export async function removeMember(ctx: ClientCore, folder: Address, member: Add
   const after: { group?: boolean } = {};
   await ctx.receipts.run("Remove a member", async (step) => {
     const h = await holding(ctx, f);
-    const fk = await readFolder(ctx, f, h, step);
+    const fk = await readFolderSummary(ctx, f, h, step);
     const current = await latestRoster(ctx, f, fk, h);
     if (!current) throw new DriveError("NOT_AUTHORIZED", "Only managers can remove people.");
     after.group = kindOf(fk.info?.e ?? h.ensName ?? "") === "group";

@@ -8,12 +8,12 @@ import { createPublicClient, createWalletClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
-import { haven } from "../addresses";
+import { haven, requireDeployed } from "../addresses";
 import { type ApiInfo } from "../api";
 import { arkivReader, arkivWriter, BlockClock, type ArkivReader, type ArkivWriter, type FileRecord } from "../arkiv";
 import { type GsocKey } from "../doorbell";
 import { KeyMemory } from "../keydir";
-import { serialSends, listChildren, subregistries, type ChildName, type SepoliaReader, type SepoliaWriter } from "../ens";
+import { LOG_PAGE_BLOCKS, REGISTRATION_BATCH_SIZE, REORG_MARGIN, serialSends, listChildren, registrations, resolveChildren, subregistries, type ChildName, type SepoliaReader, type SepoliaWriter } from "../ens";
 import { toDriveError } from "../errors";
 import { type IdentityKeys } from "../keys";
 import { Receipts, type StepSink } from "../receipts";
@@ -22,13 +22,12 @@ import { type SwarmConfig } from "../swarm";
 import { anonCanReach, anonTransport, isAnonymous, type RouteStep } from "../transport";
 import { registryHistory, Validator, type PassedChecks } from "../validator";
 
+import type { FolderBase } from "./folder-state";
 import { STORE, now, lower, json, parse, type Holding, type KeyLogRead, type FolderKeys } from "./shared";
 
 /** At most this many block times and passed checks are kept on the device (the newest). */
 const SAVED_MAX = 3000;
 
-/** Blocks re-scanned behind the last one seen, in case Sepolia reorganised just behind its tip. */
-const REORG_MARGIN = 12n;
 /** At most this many registries' child lists are kept on the device. */
 const SAVED_CHILD_LISTS = 200;
 
@@ -51,6 +50,8 @@ export class ClientCore {
   driveRoot: Address | null = null;
 
   readonly holdings = new Map<string, Holding>();
+
+  readonly folderBases = new Map<string, { at: number; result: Promise<FolderBase> }>();
 
   /** Folder summaries for lists (readFolderSummary): no files. Cleared whenever the full-read cache is. */
   readonly folderSummaries = new Map<string, { at: number; keys: Promise<FolderKeys> }>();
@@ -75,6 +76,8 @@ export class ClientCore {
    * the chain only about blocks since the last one, however old the drive is (a full scan grows by ~7,200 blocks a day).
    */
   childCache = new Map<string, { at: number; scannedTo: bigint; children: ChildName[] }>();
+  /** Public haven.eth events, shared only within one client. Never cache a wallet's current key or ownership. */
+  private nameHistory?: { through: bigint; events: ChildName[] };
   /** Per folder: every account ever granted access, and the block that was scanned up to (members.holders). */
   readonly grantedAccounts = new Map<string, { scannedTo: bigint; accounts: Set<Address> }>();
 
@@ -237,6 +240,7 @@ export class ClientCore {
   }
 
   clearReadCaches(): void {
+    this.folderBases.clear();
     this.folderReads.clear();
     this.folderSummaries.clear();
     for (const [id, r] of this.keyLogReads) if (r.done) this.keyLogReads.delete(id);
@@ -312,6 +316,35 @@ export class ClientCore {
 
   async info(): Promise<ApiInfo> {
     return (this.apiInfo ??= await this.api<ApiInfo>("/config", undefined, undefined, "GET"));
+  }
+
+  async namesForOwner(owner: Address): Promise<ChildName[]> {
+    const registry = requireDeployed("appRegistry");
+    const reader = this.sepolia();
+    const latest = await reader.getBlockNumber({ cacheTime: 0 });
+    const first = BigInt(haven.driveRegistryImplBlock ?? 0);
+    if (latest < first) throw new DriveError("NETWORK", "Sepolia is behind the Haven deployment.");
+    const history = this.nameHistory;
+    // Re-read the tip on every attempt, including re-registrations and blocks replaced by a reorg.
+    if (history && latest < history.through - REORG_MARGIN) {
+      throw new DriveError("NETWORK", "Sepolia returned a stale block height.");
+    }
+    const through = history && history.through < latest ? history.through : latest;
+    const fromBlock = history && through - REORG_MARGIN > first ? through - REORG_MARGIN : first;
+    const events = history?.events.filter((event) => event.blockNumber < fromBlock) ?? [];
+    // Bound each round trip and merge in chain order, regardless of when each page arrives.
+    // A failed page discards this attempt, leaving the previous checkpoint intact.
+    for (let start = fromBlock; start <= latest;) {
+      const batch: Promise<ChildName[]>[] = [];
+      while (batch.length < REGISTRATION_BATCH_SIZE && start <= latest) {
+        const end = start + LOG_PAGE_BLOCKS - 1n;
+        batch.push(registrations(reader, registry, { fromBlock: start, toBlock: end < latest ? end : latest }));
+        start = end + 1n;
+      }
+      for (const page of await Promise.all(batch)) events.push(...page);
+    }
+    this.nameHistory = { through: latest, events };
+    return resolveChildren(reader, registry, events, owner);
   }
 
   async children(registry: Address, fresh = false): Promise<ChildName[]> {

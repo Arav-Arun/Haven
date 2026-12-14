@@ -215,7 +215,7 @@ export interface DriveClient {
   removeMember(folder: Address, member: Address): Promise<void>;
   sharedWithMe(opts?: { since?: Timestamp }): Promise<IncomingShare[]>;
   /** Owner/manager housekeeping: gas top-ups, open refresh requests, renewals. Returns what it did. */
-  maintain(): Promise<Receipt[]>;
+  maintain(options?: { background?: boolean }): Promise<Receipt[]>;
 
   // links and mounts (Should)
   createLink(file: FileEntry, expiresAt: Timestamp): Promise<ShareLink>;

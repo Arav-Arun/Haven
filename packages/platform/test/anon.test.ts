@@ -62,11 +62,18 @@ describe("createAnonFetch", () => {
 
   it("reports failure instead of falling back to plain fetch", async () => {
     const w = fakeWorker({ fail: true });
+    const direct = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", direct);
     const anon = createAnonFetch({ platform: "web", network: "nym", bootstrapRpcUrl: BOOT, workerFactory: w.factory });
     const states: string[] = [];
     anon.onStatus((s) => states.push(s.state));
-    await tick();
-    expect(states).toContain("failed");
+    try {
+      await expect(anon.isolated("room")("https://rpc.example/", { method: "POST", body: "{}" })).rejects.toThrow("bootstrap failed");
+      expect(states).toContain("failed");
+      expect(direct).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses to start without configuration rather than guessing", async () => {

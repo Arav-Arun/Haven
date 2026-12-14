@@ -46,6 +46,19 @@ export const driveRegistryAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_BATCH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_INTERVALS",
     "inputs": [],
     "outputs": [
@@ -534,6 +547,41 @@ export const driveRegistryAbi = [
   },
   {
     "type": "function",
+    "name": "grantAccessBatch",
+    "inputs": [
+      {
+        "name": "grants",
+        "type": "tuple[]",
+        "internalType": "struct DriveRegistry.DriveGrant[]",
+        "components": [
+          {
+            "name": "account",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "roles",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "until",
+            "type": "uint64",
+            "internalType": "uint64"
+          }
+        ]
+      },
+      {
+        "name": "expiredCandidates",
+        "type": "address[]",
+        "internalType": "address[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "grantRoles",
     "inputs": [
       {
@@ -938,6 +986,19 @@ export const driveRegistryAbi = [
         "name": "newExpiry",
         "type": "uint64",
         "internalType": "uint64"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "revokeAccessBatch",
+    "inputs": [
+      {
+        "name": "accounts",
+        "type": "address[]",
+        "internalType": "address[]"
       }
     ],
     "outputs": [],
@@ -2084,6 +2145,17 @@ export const driveRegistryAbi = [
         "name": "grantorEnd",
         "type": "uint64",
         "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "InvalidBatchSize",
+    "inputs": [
+      {
+        "name": "size",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ]
   },

@@ -1,8 +1,8 @@
 "use client";
 
-import type { DriveClient, Hex, Identity } from "@haven/types";
+import type { Address, DriveClient, Hex, Identity } from "@haven/types";
 import { Button, ErrorNote, ReceiptSteps, inputClass } from "@haven/ui";
-import { ArrowLeft, Check, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -11,25 +11,23 @@ import { ConnectWallet, useWalletKind } from "@/components/ConnectWallet";
 import { config } from "@/lib/config";
 import { useDrive } from "@/lib/drive";
 import { HavenLine } from "@/components/landing/Logo";
-import "./onboarding.css";
 
-function Step({ n, title, description, done, active, children }: { n: number; title: string; description: string; done: boolean; active: boolean; children?: ReactNode }) {
+function Step({ n, title, done, active, children }: { n: number; title: string; done: boolean; active: boolean; children?: ReactNode }) {
   return (
-    <li className="flex gap-4 py-6 first:pt-0 last:pb-0 sm:gap-5">
+    <li className="flex gap-3 py-3 first:pt-0 last:pb-0 sm:gap-4">
       <span
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${done ? "border-[#2563eb] bg-[#2563eb] text-white" : active ? "border-[#2563eb] bg-[#2563eb] text-white" : "border-[#d6e1f2] bg-white text-[#7890b3]"}`}
+        className={`flex size-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${active || done ? "border-[#2563eb] bg-[#2563eb] text-white" : "border-[#d6e1f2] bg-white text-[#7890b3]"}`}
         aria-hidden
       >
         {done ? <Check size={14} /> : n}
       </span>
-      <div className="min-w-0 flex-1 pt-0.5">
+      <div className="min-w-0 flex-1 pt-1">
         <h2 className={`text-base font-semibold ${active || done ? "text-[#0d1b33]" : "text-[#71829d]"}`}>
           {title}
           {done && <span className="sr-only"> (done)</span>}
           {active && !done && <span className="sr-only"> (current step)</span>}
         </h2>
-        <p className="mt-1 text-sm leading-relaxed text-[#60718d]">{description}</p>
-        {children && <div className="mt-4">{children}</div>}
+        {children && <div className="mt-2">{children}</div>}
       </div>
     </li>
   );
@@ -39,38 +37,39 @@ function Step({ n, title, description, done, active, children }: { n: number; ti
  * Signature step. The client says whether this address is new (no haven.key yet): then the wallet must sign the
  * same message twice, and both signatures must match, or the keys couldn't be rebuilt later.
  */
-function SignStep({ client, onSignedIn }: { client: DriveClient; onSignedIn: (i: Identity) => void }) {
-  const { address } = useAccount();
+function SignStep({ address, client, onSignedIn }: { address: Address; client: DriveClient; onSignedIn: (i: Identity) => void }) {
   const { signMessageAsync } = useSignMessage();
+  const [attempt, setAttempt] = useState(0);
   const [needed, setNeeded] = useState<number | null>(null);
   const [sigs, setSigs] = useState<Hex[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    if (!address) return;
     let live = true;
-    setSigs([]);
-    // If this can't be told in time (a slow network on a phone), ask for two signatures: that always works, and a
-    // returning wallet just signs once more.
-    const fallback = setTimeout(() => live && setNeeded((n) => n ?? 2), 12_000);
     client.needsSecondSignature(address).then(
       (two) => live && setNeeded(two ? 2 : 1),
-      () => live && setNeeded(2),
+      (problem) => live && setError(problem),
     );
     return () => {
       live = false;
-      clearTimeout(fallback);
     };
-  }, [client, address]);
+  }, [client, address, attempt]);
 
-  if (!address) return null;
-  if (needed === null && !error) return <p className="text-sm text-muted">Checking whether this wallet has used Haven before…</p>;
+  if (needed === null) {
+    if (!error) return <p role="status" className="text-sm text-muted">Checking for your Haven name on Sepolia…</p>;
+    return (
+      <div className="flex flex-col items-start gap-3 text-sm">
+        <p role="alert">Haven couldn’t check this wallet’s registration on Sepolia. Try again in a moment.</p>
+        <Button onClick={() => { setError(null); setAttempt((value) => value + 1); }}>Retry lookup</Button>
+      </div>
+    );
+  }
   const message = client.signInMessage(address);
   const host = new URL(config.appOrigin).host;
   const mismatch = sigs.length === 2 && sigs[0] !== sigs[1];
 
-  const have = needed !== null && sigs.length >= needed;
+  const have = sigs.length >= needed;
   const sign = async () => {
     setPending(true);
     setError(null);
@@ -91,15 +90,17 @@ function SignStep({ client, onSignedIn }: { client: DriveClient; onSignedIn: (i:
     <div className="flex flex-col gap-3 text-sm">
       <p>
         {needed === 2
-          ? "This wallet is new to Haven. Sign the same message twice: your keys are made from the signature, so your wallet has to give the same one every time."
-          : "Sign the message to unlock your keys on this device. Nothing is sent to the chain."}
+          ? "Sign twice so Haven can check that your wallet creates the same keys each time."
+          : "Sign to unlock your keys on this device. This sends no transaction."}
       </p>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-card p-3 text-xs">{message}</pre>
+      <details>
+        <summary className="cursor-pointer font-medium text-action">Review the message</summary>
+        <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-line bg-card p-3 text-xs">{message}</pre>
+      </details>
       <p className="flex gap-2 rounded-xl bg-warn-soft px-3 py-2 text-warn">
         <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
         <span>
-          Only sign this on <strong>{host}</strong>. Anyone who gets this signature gets your Haven keys, so never sign it
-          for another site.
+          Only sign on <strong>{host}</strong>. Anyone with this signature can unlock your files.
         </span>
       </p>
       {mismatch ? (
@@ -110,7 +111,9 @@ function SignStep({ client, onSignedIn }: { client: DriveClient; onSignedIn: (i:
           {!have && needed === 2 && ` (${sigs.length + 1} of 2)`}
         </Button>
       )}
-      <ErrorNote error={error} />
+      {have && (error as { code?: string } | null)?.code === "NETWORK" ? (
+        <p role="alert">Haven couldn’t finish checking your wallet on Sepolia. Try again here to reuse your signatures.</p>
+      ) : <ErrorNote error={error} />}
     </div>
   );
 }
@@ -161,7 +164,7 @@ function ClaimStep({ client, onClaimed }: { client: DriveClient; onClaimed: (i: 
         }
       }}
     >
-      <p>Pick the name people will share with. It points to your Haven key, so they can share without asking you for anything.</p>
+      <p>Choose the name people will use to share files with you.</p>
       <label className="flex flex-col gap-1.5">
         <span className="sr-only">Name</span>
         <span className="flex items-center gap-2">
@@ -200,7 +203,7 @@ function ClaimStep({ client, onClaimed }: { client: DriveClient; onClaimed: (i: 
 export default function Onboarding() {
   const router = useRouter();
   const { client, unavailable, identity, setIdentity, restoring } = useDrive();
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
   const kind = useWalletKind();
 
   const signedIn = !!identity;
@@ -208,22 +211,12 @@ export default function Onboarding() {
   const walletReady = isConnected && kind === "eoa";
 
   return (
-    <div className="haven-onboarding min-h-dvh px-3 py-3 sm:px-5 sm:py-5">
-      <div className="mx-auto min-h-[calc(100dvh-1.5rem)] max-w-[1600px] overflow-hidden rounded-[26px] border border-white/90 bg-white/55 sm:min-h-[calc(100dvh-2.5rem)]">
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-7">
-        <Link href="/" aria-label="Haven home" className="flex items-center gap-2.5 text-[#0d1b33]">
-          <HavenLine size={36} className="text-[#0d1b33]" />
-          <span className="text-lg font-semibold tracking-tight">Haven</span>
+    <div className="flex min-h-dvh items-center justify-center bg-linear-to-b from-[#cfe1fc] via-[#eaf2fe] to-[#f3f7fd] px-4 py-5 text-[#0d1b33]">
+      <main className="w-full max-w-lg">
+        <Link href="/" aria-label="Haven home" className="mx-auto block w-fit">
+          <HavenLine size={40} className="block" />
         </Link>
-      </header>
-      <main className="mx-auto w-full max-w-xl px-6 pb-16 pt-7 sm:px-8 sm:pt-12">
-        <Link href="/" className="inline-flex items-center gap-2 text-sm text-[#60718d] transition-colors hover:text-[#2563eb]">
-          <ArrowLeft size={15} aria-hidden /> Back to home
-        </Link>
-        <div className="mt-8 sm:mt-10">
-          <h1 className="haven-onboarding-title text-5xl text-[#0d1b33] sm:text-7xl">Sign in to Haven.</h1>
-          <p className="mt-4 max-w-md text-sm leading-relaxed text-[#60718d] sm:text-base">Connect your wallet to start sharing privately.</p>
-        </div>
+        <h1 className="mt-3 text-center text-3xl font-bold tracking-tight sm:text-4xl">Sign in to Haven</h1>
         {!restoring && !client && (
           <div role="status" className="mt-7 rounded-xl border border-[#e6d8b7] bg-[#faf6eb] px-4 py-3 text-sm text-[#765922]">
             <p className="font-semibold">Haven isn&apos;t fully set up yet</p>
@@ -231,29 +224,28 @@ export default function Onboarding() {
             <details className="mt-2 text-xs"><summary className="cursor-pointer font-medium">Technical details</summary><p className="mt-2 break-words">{unavailable ?? "No client."}</p></details>
           </div>
         )}
-        <section aria-label="Sign-in steps" className="mt-7 rounded-[22px] border border-white bg-white/80 px-5 py-6 shadow-[0_20px_50px_-30px_rgb(28_64_140_/_0.25)] sm:px-8 sm:py-8">
-        <ol className="divide-y divide-[#e8eef7]">
-          <Step n={1} title="Connect your wallet" description="Choose the wallet you want to use with Haven." active={!signedIn && !walletReady} done={signedIn || walletReady}>
-            {!signedIn && <ConnectWallet />}
-          </Step>
-          <Step n={2} title="Create your keys" description="Sign a message to securely unlock your space." active={!signedIn && walletReady} done={signedIn}>
-            {!signedIn && client && isConnected && kind === "eoa" && <SignStep client={client} onSignedIn={setIdentity} />}
-          </Step>
-          <Step n={3} title="Claim your name" description="Give people an easy way to share with you." active={signedIn && !named} done={named}>
-            {signedIn && !named && client && <ClaimStep client={client} onClaimed={setIdentity} />}
-            {named && (
-              <div className="flex flex-col gap-3 text-sm">
-                <p>You&apos;re {identity!.ensName}. People can share with that name now.</p>
-                <Button variant="primary" className="self-start" onClick={() => router.push("/drive")}>
-                  Open my drive
-                </Button>
-              </div>
-            )}
-          </Step>
-        </ol>
+        <section aria-label="Sign-in steps" className="mt-5 rounded-[22px] border border-white bg-white/90 p-5 shadow-[0_20px_50px_-30px_rgb(28_64_140_/_0.25)] sm:p-6">
+          <ol className="divide-y divide-[#e8eef7]">
+            <Step n={1} title="Connect your wallet" active={!signedIn && !walletReady} done={signedIn || walletReady}>
+              {!signedIn && <ConnectWallet kind={kind} />}
+            </Step>
+            <Step n={2} title="Create your keys" active={!signedIn && walletReady} done={signedIn}>
+              {!signedIn && client && walletReady && address && <SignStep key={address} address={address} client={client} onSignedIn={setIdentity} />}
+            </Step>
+            <Step n={3} title="Claim your name" active={signedIn && !named} done={named}>
+              {signedIn && !named && client && <ClaimStep client={client} onClaimed={setIdentity} />}
+              {named && (
+                <div className="flex flex-col gap-3 text-sm">
+                  <p>You&apos;re {identity!.ensName}. People can share with that name now.</p>
+                  <Button variant="primary" className="self-start" onClick={() => router.push("/drive")}>
+                    Open my drive
+                  </Button>
+                </div>
+              )}
+            </Step>
+          </ol>
         </section>
       </main>
-      </div>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { type RosterMember } from "../records";
 
 import type { ClientCore } from "./core";
 import { now, INHERITED } from "./shared";
-import { managed, readFolder } from "./folder-state";
+import { managed, readFolderSummary } from "./folder-state";
 import { ownHolding } from "./holdings";
 import { grantExisting, removeMembers } from "./members";
 
@@ -53,7 +53,7 @@ export async function propagate(ctx: ClientCore, f: Address, step: StepSink, dep
   for (const c of children) {
     if (!c.registry || !c.label.startsWith("f-") || !isAddressEqual(c.owner, keys.driveAddress)) continue;
     const h = ownHolding(ctx, c.registry);
-    const fk = await readFolder(ctx, c.registry, h).catch(() => null);
+    const fk = await readFolderSummary(ctx, c.registry, h).catch(() => null);
     if (fk?.info?.i !== 1) continue;
     await syncInherited(ctx, f, c.registry, step);
     await propagate(ctx, c.registry, step, depth + 1);

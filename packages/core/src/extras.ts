@@ -118,6 +118,9 @@ export interface FileProof {
 }
 
 export interface HavenClient extends DriveClient {
+  /** Checks a file link and opens its metadata before downloading the encrypted content. */
+  prepareLink(url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: () => Promise<Blob> }>;
+
   /**
    * Hears when the client signs itself out on its own: restore() opens with what the device knows and checks it
    * afterwards, so a device revoked elsewhere finds out after the app has opened.

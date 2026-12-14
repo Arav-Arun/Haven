@@ -1,11 +1,11 @@
-// Haven's service worker: the app shell offline, and Android's "Share to Haven".
-// It never touches cross-origin traffic (RPCs, Bee, our API), and it never sees keys or decrypted files except the
-// ones the user shares into the app, which it hands straight to the page through IndexedDB.
-const VERSION = "6";
+// Android shares are encrypted before the worker parks them in the browser inbox.
+import { addToInbox } from "./inbox.js";
+
+const VERSION = "8";
 const SHELL = `haven-shell-${VERSION}`;
 const ASSETS = `haven-assets-${VERSION}`;
 const PAGES = ["/", "/drive/", "/rooms/", "/shared/", "/groups/", "/settings/", "/onboarding/", "/l/", "/public/"];
-const FILES = ["/manifest.webmanifest", "/favicon.png", "/icon-192.png", "/icon-512.png", "/haven-mark.webp", "/anon-rpc-iframe.html", "/anon-rpc-iframe.js"];
+const FILES = ["/manifest.webmanifest", "/favicon.png?v=8", "/icon-192.png", "/icon-512.png", "/haven-mark.webp", "/anon-rpc-iframe.html", "/anon-rpc-iframe.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -20,35 +20,25 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL && k !== ASSETS).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^haven-(shell|assets)-/.test(k) && k !== SHELL && k !== ASSETS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
 
 // ---- Share target: files shared from another app land in IndexedDB, then the drive opens to pick a folder ----
 
-function openInbox() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("haven-inbox", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("files", { autoIncrement: true });
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
 async function receiveShare(request) {
   const form = await request.formData();
-  const files = form.getAll("files").filter((f) => f instanceof File && f.size > 0);
-  const db = await openInbox();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction("files", "readwrite");
-    const store = tx.objectStore("files");
-    for (const f of files) store.add({ name: f.name, type: f.type, blob: f, at: Date.now() });
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
-  return Response.redirect(`/drive/?shared=${files.length}`, 303);
+  const files = form.getAll("files").filter((file) => file instanceof File && file.size > 0);
+  const redirect = new URL("/drive/", self.location.origin);
+  if (files.some((file) => file.size > 25 * 1024 * 1024)) {
+    return new Response("Haven accepts files up to 25 MiB each. Choose smaller files and share again.", { status: 413 });
+  }
+  if (files.length) {
+    await addToInbox(files.map((blob) => ({ name: blob.name, type: blob.type, blob })));
+    redirect.searchParams.set("shared", String(files.length));
+  }
+  return Response.redirect(redirect, 303);
 }
 
 // ---- Fetch ----

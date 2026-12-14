@@ -13,12 +13,12 @@ import type { Address, Hex } from "@haven/types";
 import { isAddressEqual } from "viem";
 import { normalize } from "viem/ens";
 
-import { creationBlock, findRegistry, listChildren, nameController, type SepoliaReader } from "./ens";
+import { MAX_GUESTS, creationBlock, findRegistry, listChildren, nameController, type SepoliaReader } from "./ens";
 import { sameKey } from "./keydir";
 import type { RosterMember, SubtreeRuleData } from "./records";
 
 /** ENSv2 roles allow at most 15 holders per role; one slot stays free for the owner's own changes. */
-export const SUBTREE_CAP = 14;
+export const SUBTREE_CAP = MAX_GUESTS;
 
 export interface SubtreeHolder {
   /** priya.acme.eth */

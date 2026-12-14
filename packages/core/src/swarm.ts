@@ -127,10 +127,7 @@ function httpsRoute(config: SwarmConfig, label: string, isolationKey?: string) {
   };
 }
 
-/**
- * One Swarm/API call: through the private network when it can carry it, else direct. A large body (a 1 MB padded
- * upload) can be more than a mixnet carries in time; then the call is sent again direct, and the receipt says so.
- */
+/** Chooses the route before sending and reports it in the receipt. */
 async function routedCall(
   config: SwarmConfig,
   label: string,
@@ -140,14 +137,7 @@ async function routedCall(
 ): Promise<Response> {
   const route = httpsRoute(config, label, isolationKey);
   step(route.step);
-  try {
-    return await call(route.fetch);
-  } catch (error) {
-    if (route.step.route !== "anon") throw error;
-    const why = (error instanceof Error ? error.message : String(error)).slice(0, 80);
-    step({ kind: "route", label: `${label}: the private network couldn't carry it (${why}), sent direct`, route: "direct", network: route.step.network });
-    return await call(config.directFetch ?? globalThis.fetch.bind(globalThis));
-  }
+  return call(route.fetch);
 }
 
 function trimSlash(url: string): string {
@@ -203,6 +193,40 @@ export async function uploadEncrypted(
   return ref;
 }
 
+/** Enforce the limit while reading, including chunked responses and decompressed bytes. */
+async function readPadded(response: Response): Promise<Uint8Array> {
+  const invalid = () => new DriveError("UNKNOWN", "downloaded blob is not a padded Haven file");
+  const length = response.headers.has("content-encoding") ? null : response.headers.get("content-length");
+  const declared = length === null ? null : Number(length);
+  if (!response.body) throw invalid();
+  const reader = response.body.getReader();
+  try {
+    if (declared !== null && !PAD_BUCKETS.some((n) => n === declared)) throw invalid();
+    let bytes = new Uint8Array(declared ?? PAD_BUCKETS[0]);
+    let used = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const end = used + value.length;
+      if (end > (declared ?? MAX_UPLOAD_BYTES)) throw new DriveError("TOO_LARGE", "Swarm response exceeds its size limit");
+      if (end > bytes.length) {
+        const grown = new Uint8Array(PAD_BUCKETS.find((n) => n >= end)!);
+        grown.set(bytes);
+        bytes = grown;
+      }
+      bytes.set(value, used);
+      used = end;
+    }
+    if (used !== bytes.length) throw invalid();
+    return bytes;
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** Downloads one padded ciphertext from Bee. Refuses anything that isn't a padding-bucket size. */
 export async function downloadEncrypted(
   config: SwarmConfig,
@@ -212,23 +236,54 @@ export async function downloadEncrypted(
 ): Promise<Uint8Array> {
   let response: Response;
   try {
-    response = await routedCall(config, "Download from Swarm", isolationKey, step, (f) => f(`${trimSlash(config.beeUrl)}/bytes/${normalizeRef(ref).slice(2)}`));
+    response = await routedCall(config, "Download from Swarm", isolationKey, step, (f) =>
+      f(`${trimSlash(config.beeUrl)}/bytes/${normalizeRef(ref).slice(2)}`, {
+        credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+      }),
+    );
   } catch (error) {
     throw new DriveError("NETWORK", `download: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!response.ok) throw httpError(response.status, "download");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (!(PAD_BUCKETS as readonly number[]).includes(bytes.length)) {
-    throw new DriveError("UNKNOWN", "downloaded blob is not a padded Haven file");
-  }
+  const bytes = await readPadded(response);
   step({ kind: "swarm", label: "Encrypted file fetched", ref: normalizeRef(ref), paddedBytes: bytes.length, ok: true });
   return bytes;
 }
 
-/**
- * Downloads every reference of a folder (the default when opening one), a few at a time, so the node can't tell
- * which file was wanted. Returns ref → ciphertext.
- */
+/** Apply backpressure until the consumer has finished with each encrypted file. */
+export async function forEachFolderBlob(
+  config: SwarmConfig,
+  refs: readonly Hex[],
+  consume: (ref: Hex, bytes: Uint8Array) => Promise<void> | void,
+  onProgress?: (fraction: number) => void,
+  step: StepSink = ignoreSteps,
+  isolationKey?: string,
+  concurrency = 3,
+): Promise<void> {
+  const unique = [...new Set(refs.map(normalizeRef))];
+  let next = 0;
+  let done = 0;
+  let stopped = false;
+  onProgress?.(unique.length === 0 ? 1 : 0);
+  async function worker() {
+    while (!stopped && next < unique.length) {
+      const ref = unique[next++]!;
+      try {
+        const bytes = await downloadEncrypted(config, ref, step, isolationKey);
+        if (stopped) return;
+        await consume(ref, bytes);
+        if (!stopped) onProgress?.(++done / unique.length);
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
+  }
+  const count = Math.min(3, unique.length, Math.max(1, Math.floor(concurrency) || 1));
+  await Promise.all(Array.from({ length: count }, worker));
+}
+
+/** Compatibility helper for callers that explicitly need all ciphertext in memory. */
 export async function downloadFolderBlobs(
   config: SwarmConfig,
   refs: readonly Hex[],
@@ -237,19 +292,8 @@ export async function downloadFolderBlobs(
   isolationKey?: string,
   concurrency = 3,
 ): Promise<Map<Hex, Uint8Array>> {
-  const unique = [...new Set(refs.map(normalizeRef))];
   const out = new Map<Hex, Uint8Array>();
-  let next = 0;
-  let done = 0;
-  onProgress?.(unique.length === 0 ? 1 : 0);
-  async function worker() {
-    while (next < unique.length) {
-      const ref = unique[next++]!;
-      out.set(ref, await downloadEncrypted(config, ref, step, isolationKey));
-      onProgress?.(++done / unique.length);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, unique.length) }, worker));
+  await forEachFolderBlob(config, refs, (ref, bytes) => { out.set(ref, bytes); }, onProgress, step, isolationKey, concurrency);
   return out;
 }
 

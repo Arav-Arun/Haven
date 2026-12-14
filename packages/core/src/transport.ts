@@ -60,6 +60,8 @@ async function sendOne(send: typeof fetch, url: string, body: RpcBody): Promise<
 const SENDS = new Set(["eth_sendRawTransaction", "eth_sendTransaction"]);
 /** At most this many calls per batch (the Haven API's Arkiv pass-through takes up to 50). */
 const MAX_BATCH = 20;
+/** Cap concurrent upstream requests for each endpoint and isolation key, including single-call fallback. */
+const MAX_IN_FLIGHT = 3;
 /**
  * How long a call waits for others to join its batch. viem's multicall batching hands over its eth_call a timer tick
  * after the reads around it, so 0 would split them; a few ms is nothing next to a round trip through a mixnet.
@@ -67,6 +69,11 @@ const MAX_BATCH = 20;
 const BATCH_WAIT_MS = 8;
 /** Endpoints that answered a batch with something other than a list: they get one call per request from then on. */
 const unbatched = new Set<string>();
+const BATCH_TOO_LARGE = Symbol("batch too large");
+const COALESCIBLE = new Set([
+  "eth_chainId", "eth_blockNumber", "eth_getBlockByHash", "eth_getBlockByNumber",
+  "eth_getLogs", "eth_call", "arkiv_query", "arkiv_getEntity", "arkiv_getBlockTiming",
+]);
 
 /**
  * Calls made at the same moment for one endpoint, through one route and isolation key, leave as one JSON-RPC batch:
@@ -76,6 +83,9 @@ const unbatched = new Set<string>();
  */
 class Batcher {
   private waiting: { body: RpcBody; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
+  private coalesced = new Map<string, Promise<unknown>>();
+  private requests: (() => void)[] = [];
+  private inFlight = 0;
   private scheduled = false;
 
   constructor(
@@ -84,11 +94,29 @@ class Batcher {
   ) {}
 
   call(body: RpcBody): Promise<unknown> {
-    return new Promise((resolve, reject) => {
+    const key = COALESCIBLE.has(body.method) ? JSON.stringify([body.method, body.params]) : null;
+    const existing = key === null ? undefined : this.coalesced.get(key);
+    if (existing) return existing;
+    const result = new Promise((resolve, reject) => {
       this.waiting.push({ body, resolve, reject });
       if (this.scheduled) return;
       this.scheduled = true;
       setTimeout(() => this.flush(), BATCH_WAIT_MS);
+    });
+    if (key !== null) this.coalesced.set(key, result);
+    return result;
+  }
+
+  private request<T>(send: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      this.requests.push(() => {
+        this.inFlight++;
+        void send().then(resolve, reject).finally(() => {
+          this.inFlight--;
+          this.requests.shift()?.();
+        });
+      });
+      if (this.inFlight < MAX_IN_FLIGHT) this.requests.shift()?.();
     });
   }
 
@@ -96,33 +124,59 @@ class Batcher {
     this.scheduled = false;
     const all = this.waiting;
     this.waiting = [];
+    this.coalesced.clear();
     for (let i = 0; i < all.length; i += MAX_BATCH) void this.sendBatch(all.slice(i, i + MAX_BATCH));
   }
 
   private async sendBatch(calls: Batcher["waiting"]) {
-    const alone = (c: Batcher["waiting"][number]) => sendOne(this.send, this.url, c.body).then(c.resolve, c.reject);
+    const alone = (c: Batcher["waiting"][number]) => this.request(() => sendOne(this.send, this.url, c.body)).then(c.resolve, c.reject);
     if (calls.length === 1 || unbatched.has(this.url)) {
       await Promise.all(calls.map(alone));
       return;
     }
     // Ids are given here: calls from different clients share a batch, and their own ids may repeat.
     const bodies = calls.map((c, i) => ({ ...c.body, id: i + 1 }));
-    let replies: RpcReply[];
+    let payload: unknown;
     try {
-      const response = await this.send(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bodies) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as unknown;
-      if (!Array.isArray(payload)) {
-        unbatched.add(this.url);
-        throw new Error("this endpoint doesn't take batches");
-      }
-      replies = payload as RpcReply[];
-    } catch {
-      // Reads only, so each can simply be asked again on its own.
-      await Promise.all(calls.map(alone));
+      payload = await this.request(async () => {
+        const response = await this.send(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bodies) });
+        if (response.status === 413) return BATCH_TOO_LARGE;
+        if (!response.ok && response.status !== 400) {
+          throw new HttpRequestError({ url: this.url, body: bodies, status: response.status });
+        }
+        const json: unknown = await response.json();
+        if (!response.ok && batchError(json)?.code !== -32600) {
+          throw new HttpRequestError({ url: this.url, body: bodies, status: response.status });
+        }
+        return json;
+      });
+    } catch (cause) {
+      // Overload or a broken connection should fail over as a batch instead of multiplying traffic.
+      const error = cause instanceof HttpRequestError ? cause : new HttpRequestError({ url: this.url, body: bodies, cause: cause as Error });
+      for (const call of calls) call.reject(error);
       return;
     }
-    const byId = new Map(replies.map((r) => [r.id, r]));
+    if (payload === BATCH_TOO_LARGE) {
+      const mid = Math.ceil(calls.length / 2);
+      await Promise.all([this.sendBatch(calls.slice(0, mid)), this.sendBatch(calls.slice(mid))]);
+      return;
+    }
+    if (!Array.isArray(payload)) {
+      const error = batchError(payload);
+      if (error?.code === -32600) {
+        unbatched.add(this.url);
+        await Promise.all(calls.map(alone));
+        return;
+      }
+      for (const call of calls) {
+        call.reject(error ? new RpcRequestError({ body: call.body, error, url: this.url }) : new HttpRequestError({ url: this.url, body: call.body }));
+      }
+      return;
+    }
+    const byId = new Map<number, RpcReply>();
+    for (const reply of payload as (RpcReply | null)[]) {
+      if (typeof reply?.id === "number") byId.set(reply.id, reply);
+    }
     await Promise.all(
       calls.map(async (c, i) => {
         const reply = byId.get(i + 1);
@@ -132,6 +186,12 @@ class Batcher {
       }),
     );
   }
+}
+
+function batchError(payload: unknown): RpcReply["error"] {
+  if (!payload || typeof payload !== "object") return;
+  const error = (payload as RpcReply).error;
+  if (typeof error?.code === "number" && typeof error.message === "string") return error;
 }
 
 const batchers = new WeakMap<AnonFetch, Map<string, Batcher>>();
@@ -148,8 +208,14 @@ function batcherFor(anon: AnonFetch, route: string, url: string, send: typeof fe
 /** A provider saying it's overloaded or rationing us: worth trying the next endpoint. */
 const RATIONED = /rate limit|limit exceeded|usage limit|too many requests|over quota|capacity/i;
 
+/** Some providers return a JSON-RPC error with HTTP 200 when they have discarded old logs. */
+export function missingLogHistory(message: string): boolean {
+  return /pruned history|history (?:is )?unavailable|historical (?:logs|data) (?:are |is )?unavailable|missing trie node/i.test(message);
+}
+
 /** Whether a failed call should move on to the next endpoint (rationed, failing or unreachable), not be returned. */
-function tryNext(error: unknown): boolean {
+function tryNext(error: unknown, method: string): boolean {
+  if (method === "eth_getLogs" && error instanceof Error && missingLogHistory(error.message)) return true;
   if (error instanceof HttpRequestError) return error.status === undefined || error.status === 429 || error.status >= 500 || RATIONED.test(error.details ?? "");
   const message = error instanceof Error ? error.message : String(error);
   return RATIONED.test(message);
@@ -171,8 +237,10 @@ export function anonTransport(options: AnonTransportOptions): CustomTransport {
     {
       async request({ method, params }: { method: string; params?: unknown }) {
         let last: unknown = new Error("no RPC endpoint configured");
+        // A concurrent request can change the preferred endpoint while this request is awaiting a reply.
+        const start = preferred;
         for (let k = 0; k < urls.length; k++) {
-          const i = (preferred + k) % urls.length;
+          const i = (start + k) % urls.length;
           const url = urls[i]!;
           const reachable = anonCanReach(url);
           const send = !reachable
@@ -193,12 +261,12 @@ export function anonTransport(options: AnonTransportOptions): CustomTransport {
           try {
             const result = SENDS.has(method)
               ? await sendOne(send, url, body)
-              : await batcherFor(options.anon, !reachable ? "direct" : `anon:${options.isolationKey ?? ""}`, url, send).call(body);
+              : await batcherFor(options.anon, `${reachable ? "anon" : "direct"}:${options.isolationKey ?? ""}`, url, send).call(body);
             preferred = i;
             return result;
           } catch (error) {
             last = error;
-            if (k === urls.length - 1 || !tryNext(error)) throw error;
+            if (k === urls.length - 1 || !tryNext(error, method)) throw error;
           }
         }
         throw last;

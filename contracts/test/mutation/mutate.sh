@@ -21,7 +21,7 @@ run() { # name, perl substitution
   if [ "$fails" -gt 0 ]; then echo "KILLED ($fails) $1"; else echo "SURVIVED     $1"; fi
 }
 
-run "no upgrade strip in _getRoles"        's/super\._getRoles\(resource, account\) & ~UPGRADE_ROLES;/super._getRoles(resource, account);/'
+run "stock initializer allowed"           's/if \(_driveOwner == address\(0\) && _isInitializing\(\)\) revert InvalidOwner\(\);//'
 run "no expiry in _getRoles"               's/&& _isExpired\(account\)\) \{\n            roleBitmap &= ~ALL_DRIVE_ROLES;/&& false) {\n            roleBitmap &= ~ALL_DRIVE_ROLES;/'
 run "expired roles not cleared on regrant" 's/if \(current != 0 && _isExpired\(account\)\) \{/if (false) {/'
 run "no owner protection on revoke"        's/if \(account == _driveOwner && msg\.sender != account/if (false && account == _driveOwner && msg.sender != account/'
@@ -36,7 +36,7 @@ run "canUpgradeFrom true"                  's/returns \(bool\) \{\n        retur
 run "late close not capped at until"       's/uint64 ended = last\.until < nowTs \? last\.until : nowTs;/uint64 ended = nowTs;/'
 run "stock grantRootRoles accepts drive"   's/if \(roleBitmap & ALL_DRIVE_ROLES != 0\) revert UseGrantRolesUntil\(\);//'
 run "drive roles allowed on tokens"        's/if \(roleBitmap & ALL_DRIVE_ROLES != 0\) revert DriveRolesOnlyAtRoot\(\);//'
-run "sweep before expiry"                  's/if \(stale == 0 \|\| !_isExpired\(account\)\) revert NotExpired/if (stale == 0) revert NotExpired/'
+run "sweep before expiry"                  's/if \(stale == 0 \|\| !_isExpired\(account\)\) return false/if (stale == 0) return false/'
 run "history not recorded on revoke"       's/if \(afterChange != before\) _onDriveChange\(account, before, afterChange\);\n    \}\n\n    \/\/\/ \@dev Closes/}\n\n    \/\/\/ \@dev Closes/'
 run "until-only change not recorded"       's/_onDriveChange\(account, current, current\); \/\/ same roles, new end date//'
 run "pack drops admin bits"                's/\| \(\(\(roles >> 168\) & 0x111\) << 12\)\);/);/'

@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "anon-iframe": "node scripts/copy-anon-iframe.mjs",
-    "dev": "node scripts/copy-anon-iframe.mjs && next dev",
-    "build": "pnpm anon-iframe && SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) next build",
+    "dev": "node scripts/prepare-public.mjs && next dev",
+    "build": "node scripts/prepare-public.mjs && SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) next build && node scripts/secure-export.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -18,7 +17,6 @@
     "@rainbow-me/rainbowkit": "2.2.11",
     "@tanstack/react-query": "^5.90.0",
     "@walletconnect/ethereum-provider": "^2.26.0",
-    "lenis": "^1.3.27",
     "lucide-react": "^1.60.0",
     "next": "^16.4.5",
     "react": "^19.3.1",

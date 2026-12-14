@@ -24,10 +24,15 @@ function Shared() {
     if (!client) return;
     const folders = rooms ? (rooms.split(",") as Address[]) : [];
     const off = folders.length ? client.subscribe(folders, () => reload.current()) : () => undefined;
-    const timer = setInterval(() => reload.current(), NEW_SHARE_POLL_MS);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") reload.current();
+    };
+    const timer = setInterval(refreshWhenVisible, NEW_SHARE_POLL_MS);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       off();
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [client, rooms]);
   return (

@@ -8,11 +8,13 @@ import { DriveError, type AccessVia, type Address, type Hex, type Role } from "@
 import {
   type Account,
   type Chain,
+  BaseError,
   concatBytes,
   decodeErrorResult,
   decodeFunctionResult,
   encodeFunctionData,
   getAddress,
+  HttpRequestError,
   isAddressEqual,
   keccak256,
   type AbiEvent,
@@ -29,7 +31,7 @@ import {
 import { getEnsText } from "viem/actions";
 import { normalize } from "viem/ens";
 
-import { ensv2, txUrl, universalHelperAbi } from "./addresses";
+import { ensv2, haven, txUrl, universalHelperAbi, type HavenDeployment } from "./addresses";
 import { randomBytes } from "./crypto";
 import { revertCode, toDriveError } from "./errors";
 import { driveRegistryAbi, verifiableFactoryAbi } from "./generated";
@@ -39,6 +41,7 @@ import { ignoreSteps, type StepSink } from "./receipts";
 
 const admin = (roles: bigint) => roles << 128n;
 
+export const MAX_GUESTS = 14;
 export const ROLE_REGISTRAR = 1n << 0n;
 export const ROLE_DRIVE_READ = 1n << 40n;
 export const ROLE_DRIVE_WRITE = 1n << 44n;
@@ -198,6 +201,19 @@ export async function accessOf(client: SepoliaReader, registry: Address, account
   }
 }
 
+/** Only the factory can identify a proxy. Never trust a version reported by a folder itself. */
+export async function registryVersion(
+  client: SepoliaReader,
+  registry: Address,
+  deployment: HavenDeployment = haven,
+  factory: Address = ensv2.VerifiableFactory,
+): Promise<1 | 2 | null> {
+  const impl = await client.readContract({ address: factory, abi: verifiableFactoryAbi, functionName: "verifyContract", args: [registry] });
+  if (deployment.driveRegistryImpl && isAddressEqual(impl, deployment.driveRegistryImpl)) return 1;
+  if (deployment.driveRegistryV2Impl && isAddressEqual(impl, deployment.driveRegistryV2Impl)) return 2;
+  return null;
+}
+
 export async function driveOwner(client: SepoliaReader, registry: Address): Promise<Address> {
   try {
     return getAddress(
@@ -243,6 +259,7 @@ export async function wasAllowedMany(
           times.slice(i, i + WAS_ALLOWED_BATCH).map((t) => BigInt(Math.max(0, Math.floor(t)))),
         ],
       });
+      if (batch.length !== Math.min(WAS_ALLOWED_BATCH, accounts.length - i)) throw new Error("Incomplete role history response");
       out.push(...batch);
     }
   } catch (error) {
@@ -399,6 +416,11 @@ export interface ChildName {
   blockNumber: bigint;
 }
 
+/** Shared boundaries keep public registration requests identical across clients and the API. */
+export const LOG_PAGE_BLOCKS = 50_000n;
+export const REGISTRATION_BATCH_SIZE = 3;
+export const REORG_MARGIN = 12n;
+
 export interface ListChildrenOptions {
   /** First block to scan: the registry's creation block, or the DriveRegistry implementation's deployment block. */
   fromBlock: bigint;
@@ -410,10 +432,6 @@ export interface ListChildrenOptions {
 }
 
 /**
- * Child names of a registry, from its LabelRegistered events (eth_getLogs), each checked against the live
- * getSubregistry so expired or re-pointed names don't show. The latest registration of a label wins.
- */
-/**
  * eth_getLogs over any range: in chunks of `maxRange` blocks (providers cap how many one call may cover), halving a
  * chunk that is refused and retrying from the same start. `toBlock` defaults to the latest block.
  */
@@ -424,7 +442,7 @@ export async function scanLogs(
 ): Promise<Log[]> {
   // cacheTime 0: viem otherwise reuses a block number up to one polling interval old, missing what landed since.
   const latest = q.toBlock ?? (await client.getBlockNumber({ cacheTime: 0 }));
-  let range = q.maxRange ?? 50_000n;
+  let range = q.maxRange ?? LOG_PAGE_BLOCKS;
   const logs: Log[] = [];
   let from = q.fromBlock;
   while (from <= latest) {
@@ -433,14 +451,19 @@ export async function scanLogs(
       logs.push(...(await client.getLogs({ address: q.address, event: q.event, fromBlock: from, toBlock: to })));
       from = to + 1n;
     } catch (error) {
-      if (range <= 1n) throw toDriveError(error, what);
+      const refused = (cause: unknown) =>
+        (cause instanceof HttpRequestError && cause.status === 413) ||
+        (cause instanceof Error && /block range|range is too (wide|large)|too many (results|logs)|response (size|limit)|query returned more than|limited to \d+ blocks/i.test(cause.message));
+      const tooWide = error instanceof BaseError ? Boolean(error.walk(refused)) : refused(error);
+      if (!tooWide || range <= 1n) throw toDriveError(error, what);
       range /= 2n;
     }
   }
   return logs;
 }
 
-export async function listChildren(
+/** Read the registration events without resolving every name to its current subregistry. */
+export async function registrations(
   client: SepoliaReader,
   registry: Address,
   options: ListChildrenOptions,
@@ -449,18 +472,29 @@ export async function listChildren(
   if (!event || event.type !== "event") throw new Error("LabelRegistered missing from the ABI");
   const logs = await scanLogs(client, { address: registry, event, ...options }, "listing child names");
   const parsed = parseEventLogs({ abi: driveRegistryAbi, eventName: "LabelRegistered", logs });
+  return parsed.map((log) => ({
+    label: log.args.label,
+    registry: null,
+    owner: getAddress(log.args.owner),
+    expiry: log.args.expiry,
+    blockNumber: log.blockNumber,
+  }));
+}
+
+/** The latest registration wins, including when a name has moved to a different owner. */
+export async function listChildren(
+  client: SepoliaReader,
+  registry: Address,
+  options: ListChildrenOptions,
+): Promise<ChildName[]> {
+  const found = await registrations(client, registry, options);
+  return resolveChildren(client, registry, found, options.owner);
+}
+
+export async function resolveChildren(client: SepoliaReader, registry: Address, found: ChildName[], owner?: Address) {
   const byLabel = new Map<string, ChildName>();
-  for (const log of parsed) {
-    byLabel.set(log.args.label, {
-      label: log.args.label,
-      registry: null,
-      owner: getAddress(log.args.owner),
-      expiry: log.args.expiry,
-      blockNumber: log.blockNumber,
-    });
-  }
-  const owner = options.owner;
-  const children = [...byLabel.values()].filter((c) => !owner || isAddressEqual(c.owner, owner));
+  for (const child of found) byLabel.set(child.label, child);
+  const children = [...byLabel.values()].filter((c) => !owner || isAddressEqual(c.owner, owner)).map((c) => ({ ...c }));
   const subs = await subregistries(client, registry, children.map((c) => c.label));
   children.forEach((child, i) => (child.registry = subs[i]!));
   return children;
@@ -494,7 +528,7 @@ export async function subregistries(client: SepoliaReader, registry: Address, la
     results = await client.multicall({
       contracts: labels.map((label) => ({ address: registry, abi: driveRegistryAbi, functionName: "getSubregistry" as const, args: [label] as const })),
       allowFailure: true,
-      batchSize: 0, // one eth_call, however many labels
+      batchSize: 4_096, // Bound the calldata for long lists so one provider limit doesn't force every label to be read individually.
     });
   } catch {
     return fewAtATime();
@@ -713,7 +747,7 @@ function revertData(error: unknown): Hex | null {
 }
 
 export interface DeployDriveParams {
-  /** The DriveRegistry implementation (haven.driveRegistryImpl). */
+  /** The DriveRegistry implementation selected for new proxies. */
   implementation: Address;
   /** K or K_room: gets the everyday roles. */
   driveKey: Address;
@@ -864,6 +898,43 @@ export async function revokeAccess(
     args: [ALL_DRIVE_ROLES, account],
   });
   return sendTx(writer, "Remove access", registry, data, step);
+}
+
+type MemberGrant = { address: Address; role: Role; until: number | null };
+
+/** A failed batch must never be replayed as individual transactions. */
+export async function changeAccess(
+  writer: SepoliaWriter,
+  registry: Address,
+  change: { grant: readonly MemberGrant[]; expired?: readonly Address[] } | { revoke: readonly Address[] },
+  step: StepSink = ignoreSteps,
+  deployment: HavenDeployment = haven,
+  factory: Address = ensv2.VerifiableFactory,
+): Promise<void> {
+  const size = "grant" in change ? change.grant.length : change.revoke.length;
+  if (!size) return;
+  if (size > MAX_GUESTS) throw new DriveError("RATE_LIMITED", `A folder supports up to ${MAX_GUESTS} guests.`);
+  const expired = "grant" in change ? change.expired?.slice(-MAX_GUESTS) ?? [] : [];
+  if ((size > 1 || expired.length) && deployment.driveRegistryV2Impl) {
+    const version = await registryVersion(writer.public, registry, deployment, factory);
+    if (!version) throw new DriveError("NOT_AUTHORIZED", "Unknown folder implementation.");
+    if (version === 2) {
+      const data = "grant" in change
+        ? encodeFunctionData({
+            abi: driveRegistryAbi,
+            functionName: "grantAccessBatch",
+            args: [change.grant.map((g) => ({ account: g.address, roles: roleBits(g.role), until: toUntil(g.until) })), expired],
+          })
+        : encodeFunctionData({ abi: driveRegistryAbi, functionName: "revokeAccessBatch", args: [change.revoke] });
+      await sendTx(writer, `${"grant" in change ? "Grant" : "Remove"} access for ${size} members`, registry, data, step);
+      return;
+    }
+  }
+  if ("grant" in change) {
+    for (const g of change.grant) await grantRoleUntil(writer, registry, g.address, g.role, g.until, step);
+  } else {
+    for (const address of change.revoke) await revokeAccess(writer, registry, address, step);
+  }
 }
 
 /** Frees the holder slot of an expired grant. Anyone may call it; the history stays. */

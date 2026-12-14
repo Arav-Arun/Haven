@@ -7,14 +7,14 @@ import { getAddress } from "viem";
 import type { SubtreePreview, SubtreeRule } from "../extras";
 import { ensAgreement } from "../keydir";
 import { listSubtreeHolders, overCap, planSync, type SubtreeHolder } from "../subtree";
-import { nameController } from "../ens";
+import { MAX_GUESTS, nameController } from "../ens";
 import { toDriveError } from "../errors";
 import { type StepSink } from "../receipts";
 import { type Roster, type RosterMember, type SubtreeRuleData } from "../records";
 
 import type { ClientCore } from "./core";
 import { STORE, now, normName, lower, json, parse, GROUP_RULE } from "./shared";
-import { getFolder, latestRoster, managed, readFolder } from "./folder-state";
+import { getFolder, latestRoster, managed, readFolderSummary } from "./folder-state";
 import { ownedFolders } from "./folders";
 import { topUpLater } from "./gas";
 import { holding } from "./holdings";
@@ -134,7 +134,7 @@ export async function shareWithRule(ctx: ClientCore, f: Address, parent: string,
 export async function listSubtreeRules(ctx: ClientCore, folder: Address): Promise<SubtreeRule[]> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  const fk = await readFolder(ctx, f, h);
+  const fk = await readFolderSummary(ctx, f, h);
   const current = await latestRoster(ctx, f, fk, h);
   if (!current) return [];
   const synced = await syncedAt(ctx, f);
@@ -168,7 +168,7 @@ export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | n
   {
     const removed = new Set(remove.map((m) => lower(m.address)));
     const staying = everyone.filter((m) => (m.until === null || m.until > now()) && !removed.has(lower(m.address))).length;
-    room = Math.max(0, 14 - staying);
+    room = Math.max(0, MAX_GUESTS - staying);
   }
   await markSynced(ctx, f, rules.map((r) => r.parent));
   if (!remove.length && !add.length) return false;
@@ -260,7 +260,7 @@ export function syncGroupFollowers(ctx: ClientCore, group: Address) {
     for (const folder of await ownedFolders(ctx)) {
       try {
         const h = await holding(ctx, folder.registry);
-        const current = await latestRoster(ctx, folder.registry, await readFolder(ctx, folder.registry, h), h);
+        const current = await latestRoster(ctx, folder.registry, await readFolderSummary(ctx, folder.registry, h), h);
         if (!current?.roster.subtrees?.some((r) => lower(r.parent) === rule)) continue;
         await syncFolder(ctx, folder.registry, null);
       } catch (e) {

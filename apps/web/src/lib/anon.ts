@@ -59,10 +59,12 @@ export function anonJsonRpc(url: string, isolationKey?: string) {
     .filter(Boolean);
   return async ({ method, params }: { method: string; params?: unknown }) => {
     const anon = getAnon();
-    const doFetch = isolationKey ? anon.isolated(isolationKey) : anon.fetch;
     let last: unknown = new Error("no RPC endpoint configured");
     for (const u of urls) {
       try {
+        const host = new URL(u).hostname;
+        const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+        const doFetch = local ? globalThis.fetch : isolationKey ? anon.isolated(isolationKey) : anon.fetch;
         const res = await doFetch(u, {
           method: "POST",
           headers: { "content-type": "application/json" },

@@ -1,7 +1,8 @@
+import { Providers } from "../providers";
 import type { ReactNode } from "react";
 import { Shell } from "@/components/Shell";
 
-/** The app's screens: the sidebar shell only. The landing page's pull-up footer stays on the marketing pages. */
+/** The drive uses the sidebar shell without the public site footer. */
 export default function AppLayout({ children }: { children: ReactNode }) {
-  return <Shell>{children}</Shell>;
+  return <Providers><Shell>{children}</Shell></Providers>;
 }

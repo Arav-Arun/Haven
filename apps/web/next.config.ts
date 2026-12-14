@@ -21,6 +21,7 @@ const config: NextConfig = {
   images: { unoptimized: true },
   transpilePackages: ["@haven/core", "@haven/platform", "@haven/types", "@haven/ui"],
   reactStrictMode: true,
+  devIndicators: false,
   generateBuildId: async () => commit(),
 };
 export default config;

@@ -6,15 +6,37 @@ import { bytesToHex, getAddress, hexToBytes } from "viem";
 
 import { keyCopyOp, listFiles as arkivListFiles, listKeyCopies, listRefreshes, listRosters, listRotations, listTombs, listZkFiles, listZkJoins, rosterOp, rotationOp, writeEntities, type CreateOp, type RosterRecord } from "../arkiv";
 import { randomBytes } from "../crypto";
-import { accessOf, roleOf } from "../ens";
-import { chainHead, deriveEpochKey, epochKeyFor, epochSecondsFor, rosterKey, type EpochSchedule } from "../epochs";
+import { accessOf, roleBits, roleOf, type SepoliaReader } from "../ens";
+import { chainHead, EpochKeyChain, epochIndexForUntil, epochSecondsFor, rosterKey, type EpochSchedule } from "../epochs";
 import { openKeyCopy, sealKeyCopy, type KeyCopy } from "../keycopies";
 import { type StepSink } from "../receipts";
-import { openFolderName, openRoster, sealFolderName, sealRoster, type Roster } from "../records";
+import { openFolderName, openRoster, sealFolderName, sealRoster, type Roster, type RosterMember } from "../records";
 
 import type { ClientCore } from "./core";
 import { now, lower, kindOf, type FolderInfo, type Holding, type FolderKeys, epochKeyFrom } from "./shared";
 import { holding, storedShares, updateStoredShares } from "./holdings";
+
+function readFolderBase(reader: ReturnType<ClientCore["arkiv"]>, folder: Address, holder: Address) {
+  return Promise.all([
+    listRotations(reader, folder),
+    listRefreshes(reader, folder),
+    listKeyCopies(reader, folder, holder),
+  ]);
+}
+
+export type FolderBase = Awaited<ReturnType<typeof readFolderBase>>;
+
+function folderBase(ctx: ClientCore, folder: Address, h: Holding, step?: StepSink): Promise<FolderBase> {
+  const key = `${lower(folder)}:${lower(h.address)}`;
+  const hit = ctx.folderBases.get(key);
+  if (hit && now() - hit.at < READ_CACHE_S) return hit.result;
+  const entry = { at: now(), result: readFolderBase(ctx.arkiv(step, h.address), folder, h.address) };
+  ctx.folderBases.set(key, entry);
+  void entry.result.catch(() => {
+    if (ctx.folderBases.get(key) === entry) ctx.folderBases.delete(key);
+  });
+  return entry.result;
+}
 
 /** How long a folder's records, once read, are reused before being read again. */
 const READ_CACHE_S = 15;
@@ -30,18 +52,18 @@ export async function readFolder(ctx: ClientCore, folder: Address, h: Holding, s
   if (hit && now() - hit.at < READ_CACHE_S) return hit.keys;
   const keys = readFolderFresh(ctx, folder, h, step);
   ctx.folderReads.set(key, { at: now(), keys });
-  keys.catch(() => ctx.folderReads.delete(key));
+  void keys.catch(() => {
+    if (ctx.folderReads.get(key)?.keys === keys) ctx.folderReads.delete(key);
+  });
   return keys;
 }
 
 async function readFolderFresh(ctx: ClientCore, folder: Address, h: Holding, step?: StepSink): Promise<FolderKeys> {
   const reader = ctx.arkiv(step, h.address);
-  const [rotations, refreshes, files, tombs, copies, zkFiles, zkJoins] = await Promise.all([
-    listRotations(reader, folder),
-    listRefreshes(reader, folder),
+  const [[rotations, refreshes, copies], files, tombs, zkFiles, zkJoins] = await Promise.all([
+    folderBase(ctx, folder, h, step),
     arkivListFiles(reader, folder),
     listTombs(reader, folder),
-    listKeyCopies(reader, folder, h.address),
     listZkFiles(reader, folder),
     listZkJoins(reader, folder),
   ]);
@@ -60,24 +82,16 @@ async function readFolderFresh(ctx: ClientCore, folder: Address, h: Holding, ste
 
 /**
  * What a folder list needs (its name, version, refresh state) without its files: rotations, refresh requests and my
- * key copies, validated exactly as in a full read. A fresh full read is reused when there is one. Not stored in the
- * full-read cache, since it has no files.
+ * key copies. Shares the underlying lookups with a full read without waiting on file history.
  */
-export async function readFolderSummary(ctx: ClientCore, folder: Address, h: Holding): Promise<FolderKeys> {
+export async function readFolderSummary(ctx: ClientCore, folder: Address, h: Holding, step?: StepSink): Promise<FolderKeys> {
   const key = `${lower(folder)}:${lower(h.address)}`;
-  const full = ctx.folderReads.get(key);
-  if (full && now() - full.at < READ_CACHE_S) return full.keys;
   const hit = ctx.folderSummaries.get(key);
   if (hit && now() - hit.at < READ_CACHE_S) return hit.keys;
   const keys = (async () => {
-    const reader = ctx.arkiv(undefined, h.address);
-    const [rotations, refreshes, copies] = await Promise.all([
-      listRotations(reader, folder),
-      listRefreshes(reader, folder),
-      listKeyCopies(reader, folder, h.address),
-    ]);
+    const [rotations, refreshes, copies] = await folderBase(ctx, folder, h, step);
     // The validator derives versions and refresh state from rotations and refreshes only; files don't enter into it.
-    const reading = await ctx.validator(undefined, h.address).folder({
+    const reading = await ctx.validator(step, h.address).folder({
       folder,
       rotations: rotations.records,
       refreshes: refreshes.records,
@@ -86,14 +100,15 @@ export async function readFolderSummary(ctx: ClientCore, folder: Address, h: Hol
       zk: { files: [], joins: [] },
       malformed: rotations.malformed + refreshes.malformed,
     });
-    return openFolderKeys(ctx, folder, h, reading, copies.records);
+    return openFolderKeys(ctx, folder, h, reading, copies.records, step);
   })();
   ctx.folderSummaries.set(key, { at: now(), keys });
-  keys.catch(() => ctx.folderSummaries.delete(key));
+  void keys.catch(() => {
+    if (ctx.folderSummaries.get(key)?.keys === keys) ctx.folderSummaries.delete(key);
+  });
   return keys;
 }
 
-/** Validates my key copies, opens them, and reads the folder's name from the newest version I can open. */
 /**
  * A member's opened key copies, kept on the device and merged back in: their Arkiv copy leaves when their access ends,
  * and without this the files they could already read would lock too. Only keys they were given are kept.
@@ -217,7 +232,43 @@ export function freshFolder(ctx: ClientCore, registry: Address, ensName: string,
 export async function getFolder(ctx: ClientCore, folder: Address): Promise<Folder> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  return toFolder(ctx, f, h, await readFolder(ctx, f, h));
+  const [summary, access] = await Promise.all([
+    readFolderSummary(ctx, f, h),
+    accessOf(ctx.sepolia(undefined, h.address), f, h.address),
+  ]);
+  return toFolder(ctx, f, h, summary, undefined, access);
+}
+
+/** Reuse one hash chain for every member of a version, including members with the same expiry. */
+export async function memberCopyOp(
+  folder: Address, version: number, secret: Uint8Array, chain: EpochKeyChain, schedule: EpochSchedule, m: RosterMember,
+): Promise<CreateOp | null> {
+  let copy: KeyCopy;
+  if (m.role === "manager") copy = { kind: "secret", version, key: secret };
+  else {
+    const index = epochIndexForUntil(schedule, m.until);
+    if (index === null) return null;
+    copy = { kind: "epoch", version, index, key: chain.key(index) };
+  }
+  return keyCopyOp({ folder, recipient: m.address, version, sealed: await sealKeyCopy(m.memberKey, folder, copy), until: m.until });
+}
+
+/** A roster may predate a revocation or a shorter grant. Never issue a new key from it alone. */
+export async function rotationRecipients(reader: SepoliaReader, folder: Address, roster: Roster, at: number): Promise<Roster> {
+  const people = [...roster.managers, ...roster.members].filter((m) => m.until === null || m.until > at);
+  const live = await Promise.all(people.map((m) => accessOf(reader, folder, m.address)));
+  const keep: typeof people = [];
+  for (const [i, member] of people.entries()) {
+    const access = live[i]!;
+    if (!access.roles || (access.until !== null && access.until <= at)) continue;
+    const required = roleBits(member.role);
+    if ((access.roles & required) !== required) {
+      throw new DriveError("NOT_AUTHORIZED", "Folder roles have changed. Reload the member list before rotating keys.");
+    }
+    const until = access.until !== null && (member.until === null || access.until < member.until) ? access.until : member.until;
+    keep.push({ ...member, until });
+  }
+  return { ...roster, managers: keep.filter((m) => m.role === "manager"), members: keep.filter((m) => m.role !== "manager") };
 }
 
 /** Writes a folder version: a new secret, its rotation (with the sealed name), roster and every key copy. */
@@ -228,18 +279,19 @@ export async function writeVersion(
   step: StepSink,
 ): Promise<Hex[]> {
   const t0 = now();
+  const roster = p.version === 1 ? p.roster : await rotationRecipients(ctx.sepolia(step, h.address), h.folder, p.roster, t0);
   const schedule: EpochSchedule = { t0, epochSeconds: epochSecondsFor(ctx.cfg.demoMode) };
   const fs = randomBytes(32);
-  const head = chainHead(fs);
+  const chain = new EpochKeyChain(chainHead(fs));
   const ops: CreateOp[] = [
     rotationOp({
       folder: h.folder,
       version: p.version,
       t0,
       epochLength: schedule.epochSeconds,
-      name: await sealFolderName(deriveEpochKey(head, 0), h.folder, p.version, JSON.stringify(p.info)),
+      name: await sealFolderName(chain.key(0), h.folder, p.version, JSON.stringify(p.info)),
     }),
-    rosterOp({ folder: h.folder, version: p.version, ...(await sealRoster(rosterKey(fs), h.folder, p.version, p.roster)) }),
+    rosterOp({ folder: h.folder, version: p.version, ...(await sealRoster(rosterKey(fs), h.folder, p.version, roster)) }),
     keyCopyOp({
       folder: h.folder,
       recipient: h.address,
@@ -248,19 +300,10 @@ export async function writeVersion(
       until: null,
     }),
   ];
-  for (const m of [...p.roster.managers, ...p.roster.members]) {
+  for (const m of [...roster.managers, ...roster.members]) {
     if (m.until !== null && m.until <= t0) continue;
-    const copy: KeyCopy | null =
-      m.role === "manager"
-        ? { kind: "secret", version: p.version, key: fs }
-        : (() => {
-            const e = epochKeyFor(head, schedule, m.until);
-            return e ? { kind: "epoch" as const, version: p.version, ...e } : null;
-          })();
-    if (!copy) continue;
-    ops.push(
-      keyCopyOp({ folder: h.folder, recipient: m.address, version: p.version, sealed: await sealKeyCopy(m.memberKey, h.folder, copy), until: m.until }),
-    );
+    const op = await memberCopyOp(h.folder, p.version, fs, chain, schedule, m);
+    if (op) ops.push(op);
   }
   return (await writeEntities(ctx.arkivWriter(h.key, step, h.address), ops, p.label, step)).keys;
 }
@@ -285,7 +328,7 @@ export async function latestRoster(ctx: ClientCore, folder: Address, fk: FolderK
 
 export async function managed(ctx: ClientCore, f: Address, step?: StepSink) {
   const h = await holding(ctx, f);
-  const fk = await readFolder(ctx, f, h, step);
+  const fk = await readFolderSummary(ctx, f, h, step);
   const current = await latestRoster(ctx, f, fk, h);
   if (!current) throw new DriveError("NOT_AUTHORIZED", "Only managers can change who has access.");
   return { h, fk, current };

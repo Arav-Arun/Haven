@@ -25,6 +25,7 @@ export const MIN_ETH = parseEther("0.0001");
 export const MIN_TGLM = parseEther("0.0003");
 export const STORE = {
   seed: "seed",
+  maintenance: "maintenance",
   name: "name",
   root: "root",
   shares: "shares",

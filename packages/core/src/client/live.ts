@@ -69,18 +69,30 @@ export function subscribe(ctx: ClientCore, folders: Address[], listener: (e: Liv
     let epochTimer: ReturnType<typeof setTimeout> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let sockets: WebSocket[] = [];
+    let connectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const snapshot = async () => {
+    let lastRingRead = -Infinity;
+    const snapshot = async (ring: boolean) => {
       const h = await holding(ctx, f);
+      // Ignore the pre-event snapshot once per burst, only for this folder and holder.
+      if (ring && now() - lastRingRead >= 2) {
+        lastRingRead = now();
+        const key = `${lower(f)}:${lower(h.address)}`;
+        ctx.folderBases.delete(key);
+        ctx.folderReads.delete(key);
+        ctx.folderSummaries.delete(key);
+      }
       const fk = await readFolder(ctx, f, h);
       const keys = new Set<string>([...fk.reading.files.map((x) => lower(x.key)), ...[...fk.reading.versions.values()].map((r) => lower(r.key))]);
       return { h, fk, keys };
     };
-    const emit = (type: LiveEvent["type"], arkivKey: Hex) => listener({ folder: f, type, arkivKey, receivedAt: now() });
+    const emit = (type: LiveEvent["type"], arkivKey: Hex) => {
+      if (!stopped) listener({ folder: f, type, arkivKey, receivedAt: now() });
+    };
 
     /** Re-reads the folder and reports what's new. With `expect`, only an event the validator accepted is reported. */
     const check = async (expect?: DoorbellEvent) => {
-      const s = await snapshot();
+      const s = await snapshot(!!expect);
       if (expect) {
         let valid = s.keys.has(lower(expect.arkivKey)) || (expect.type === "refresh" && s.fk.reading.refreshOpen);
         if (!valid && expect.type === "member") {
@@ -99,20 +111,29 @@ export function subscribe(ctx: ClientCore, folders: Address[], listener: (e: Liv
     };
 
     const closeSockets = () => {
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
       const old = sockets;
       sockets = [];
       for (const ws of old) {
+        ws.onopen = ws.onmessage = null;
         ws.onclose = null;
         ws.onerror = null;
         ws.close();
       }
     };
 
+    // A connected socket can still miss a ring. Reconcile periodically even while connected.
+    const poll = (seconds: number) => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => void check().catch(() => undefined), seconds * 1000);
+    };
+
     const startPolling = (detail: string) => {
       closeSockets();
-      if (stopped || pollTimer) return;
+      if (stopped) return;
       onStatus?.({ folder: f, mode: "polling", detail });
-      pollTimer = setInterval(() => void check().catch(() => undefined), POLL_SECONDS * 1000);
+      poll(POLL_SECONDS);
     };
 
     const goLive = async () => {
@@ -137,34 +158,37 @@ export function subscribe(ctx: ClientCore, folders: Address[], listener: (e: Liv
         .map((k) => gsocFor(ctx, f, k, config));
       if (!topics.length) return startPolling("your access has ended");
       ctx.direct.add("Swarm doorbell subscription (WebSocket to the Haven API)");
-      let failed = false;
+      const dropped = () => {
+        if (stopped) return;
+        if (epochTimer) clearTimeout(epochTimer);
+        epochTimer = null;
+        startPolling("the live connection dropped");
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => void goLive().catch(() => startPolling("couldn't reconnect")), 60_000);
+      };
+      connectTimer = setTimeout(dropped, 10_000);
+      let ready = 0;
       for (const { topic, key } of topics) {
         const ws = new WebSocket(`${wsBase}/doorbell/subscribe/${key.address.slice(2)}`);
         ws.binaryType = "arraybuffer";
         ws.onmessage = (m) => {
-          const data = m.data instanceof ArrayBuffer ? new Uint8Array(m.data) : typeof m.data === "string" ? hexToBytes(m.data as Hex) : null;
+          if (stopped) return;
+          const data = m.data instanceof ArrayBuffer ? new Uint8Array(m.data)
+            : typeof m.data === "string" && /^0x[0-9a-f]{512}(?:[0-9a-f]{16})?$/i.test(m.data)
+              ? hexToBytes(m.data as Hex) : null;
           if (!data) return;
-          void openDoorbell(topic, key.address, data).then((event) => (event ? check(event) : undefined)).catch(() => undefined);
+          void openDoorbell(topic, key.address, data).then((event) => (event && !stopped ? check(event) : undefined)).catch(() => undefined);
         };
-        ws.onerror = ws.onclose = () => {
-          if (stopped || failed) return;
-          failed = true;
-          // The epoch timer would reconnect too; one reconnect at a time.
-          if (epochTimer) clearTimeout(epochTimer);
-          epochTimer = null;
-          startPolling("the live connection dropped");
-          if (retryTimer) clearTimeout(retryTimer);
-          retryTimer = setTimeout(() => {
-            if (pollTimer) clearInterval(pollTimer);
-            pollTimer = null;
-            void goLive().catch(() => startPolling("couldn't reconnect"));
-          }, 60_000);
+        ws.onerror = ws.onclose = dropped;
+        ws.onopen = () => {
+          if (stopped || ++ready !== topics.length) return;
+          if (connectTimer) clearTimeout(connectTimer);
+          connectTimer = null;
+          poll(120);
+          onStatus?.({ folder: f, mode: "live" });
         };
         sockets.push(ws);
       }
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = null;
-      onStatus?.({ folder: f, mode: "live" });
       // New topic at the next epoch boundary.
       epochTimer = setTimeout(() => void goLive().catch(() => startPolling("couldn't move to the next epoch")), Math.max(1, epochEnd(schedule, e) - now() + 1) * 1000);
     };

@@ -10,7 +10,6 @@ import {
   FilePreview,
   FolderHeader,
   FolderRows,
-  buttonClass,
   MembersPanel,
   NewFolderDialog,
   RefreshPendingBanner,
@@ -25,10 +24,10 @@ import {
   useNow,
   type UploadItem,
 } from "@haven/ui";
-import { ArrowLeft, Copy, ExternalLink, Eye, FolderDown, FolderPlus, Share2, Timer } from "lucide-react";
+import { ArrowLeft, Copy, ExternalLink, Eye, FolderDown, FolderPlus, Link2, MoreHorizontal, Share2, Timer, Upload, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { config } from "@/lib/config";
 import { useDrive, useLoad } from "@/lib/drive";
 import { AnonymousUploads, ProofDialog } from "./AnonymousUploads";
@@ -42,7 +41,7 @@ function paddedFor(receipts: Receipt[], ref: string): number | undefined {
 
 function backHref(f: Folder): string {
   if (f.parent) return `/drive?f=${f.parent}`;
-  return f.kind === "room" ? "/rooms" : f.kind === "group" ? "/groups" : "/drive";
+  return f.kind === "group" ? "/groups" : "/drive";
 }
 
 function LinkDialog({ client, file, onClose }: { client: HavenClient; file: FileEntry; onClose: () => void }) {
@@ -59,16 +58,17 @@ function LinkDialog({ client, file, onClose }: { client: HavenClient; file: File
           <div className="flex gap-2">
             <input readOnly value={link.url} className="w-full rounded-xl border border-line bg-paper px-3 py-2" onFocus={(e) => e.target.select()} />
             <Button
-              onClick={() => navigator.clipboard.writeText(link.url).then(() => setCopied(true))}
+              onClick={() => navigator.clipboard.writeText(link.url).then(() => setCopied(true), setError)}
               aria-label="Copy link"
             >
               <Copy size={16} aria-hidden /> {copied ? "Copied" : "Copy"}
             </Button>
           </div>
+          <ErrorNote error={error} />
         </div>
       ) : (
         <div className="flex flex-col gap-3 text-sm">
-          <p>Make a link that opens this one file without a wallet. It stops working at the time you pick.</p>
+          <p>Anyone with the link can open this file until the link expires.</p>
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Link works for">
             {[
               [1, "1 hour"],
@@ -151,7 +151,7 @@ function LiveBadge({ status }: { status: LiveStatus | null }) {
   return status.mode === "live" ? (
     <span
       className="inline-flex items-center gap-1.5 rounded-full bg-private/10 px-2.5 py-1 text-xs font-semibold text-private"
-      title="New files and member changes appear within seconds (Swarm pub/sub). Each one is checked against Arkiv first."
+      title="Swarm is connected. Haven checks updates against Arkiv and checks for missed files every two minutes."
     >
       <span className="relative flex size-2">
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-private/60" />
@@ -166,19 +166,26 @@ function LiveBadge({ status }: { status: LiveStatus | null }) {
   );
 }
 
+function AccessPanel({ inline, onClose, children }: { inline: boolean; onClose: () => void; children: ReactNode }) {
+  const content = <section className="flex flex-col gap-3">{children}</section>;
+  return inline ? content : <Dialog open onClose={onClose} title="Manage access">{content}</Dialog>;
+}
+
 export function FolderView({ client, folder }: { client: HavenClient; folder: Address }) {
   const router = useRouter();
   const { receipts } = useDrive();
   const now = useNow(1000);
-  const info = useLoad((c) => c.getFolder(folder), [folder], `folder:${folder}`);
-  const subfolders = useLoad((c) => c.listFolders(folder), [folder], `subfolders:${folder}`);
-  const files = useLoad((c) => c.listFiles(folder), [folder], `files:${folder}`);
-  const members = useLoad((c) => c.listMembers(folder), [folder], `members:${folder}`);
+  const info = useLoad((c) => c.getFolder(folder), [folder]);
+  const subfolders = useLoad((c) => c.listFolders(folder), [folder]);
+  const files = useLoad((c) => c.listFiles(folder), [folder]);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const showAccess = accessOpen || info.data?.kind === "group";
+  const members = useLoad(showAccess ? (c) => c.listMembers(folder) : null, [folder, showAccess]);
   const groupOwner = useLoad(
     info.data?.kind === "group" ? async (c) => ({ folder, address: await c.folderOwner(folder) }) : null,
     [folder, info.data?.kind],
   );
-  const rules = useLoad((c) => c.listSubtreeRules(folder), [folder], `rules:${folder}`);
+  const rules = useLoad(showAccess ? (c) => c.listSubtreeRules(folder) : null, [folder, showAccess]);
   const [live, setLive] = useState<LiveStatus | null>(null);
   const reloaders = useRef({ files, members, info, rules });
   reloaders.current = { files, members, info, rules };
@@ -196,6 +203,12 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
     );
   }, [client, folder]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState<FileEntry | "folder" | null>(null);
+  const [chooseFile, setChooseFile] = useState(false);
+  const [uploadOptionsOpen, setUploadOptionsOpen] = useState(false);
+  const [signedFiles, setSignedFiles] = useState<File[] | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const uploadQueue = useRef<Promise<void>>(Promise.resolve());
   const groups = useLoad(shareOpen ? (c) => c.listFolders("groups") : null, [shareOpen]);
   const [newOpen, setNewOpen] = useState(false);
   const [uploads, setUploads] = useState<(UploadItem & { ref?: string })[]>([]);
@@ -212,37 +225,42 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const [anonymous, setAnonymous] = useState(true);
   const [anonReady, setAnonReady] = useState(false);
   const [proofOf, setProofOf] = useState<FileEntry | null>(null);
-  // Anonymous files (add-on Z1): read from the entries the client already checked, so no extra network calls.
-  const proved = useLoad(
-    files.data ? async (c) => new Set((await Promise.all(files.data!.map((x) => c.fileProof(x)))).flatMap((p) => (p ? [p.arkivKey.toLowerCase()] : []))) : null,
-    [files.data],
-  );
-
-  const onFiles = useCallback(
-    async (list: File[]) => {
-      for (const file of list) {
-        const id = crypto.randomUUID();
-        setUploads((u) => [{ id, name: file.name, size: file.size, fraction: 0, state: "uploading" }, ...u]);
+  const enqueueFiles = useCallback((list: File[], anonymously: boolean) => {
+    const batch = list.map((file) => ({ id: crypto.randomUUID(), file }));
+    setUploads((items) => [
+      ...batch.map(({ id, file }) => ({ id, name: file.name, size: file.size, fraction: 0, state: "queued" as const })),
+      ...items,
+    ]);
+    uploadQueue.current = uploadQueue.current.then(async () => {
+      for (const { id, file } of batch) {
+        setUploads((items) => items.map((x) => x.id === id ? { ...x, state: "uploading" } : x));
+        const progress = (fraction: number) => setUploads((items) => items.map((x) => x.id === id ? { ...x, fraction } : x));
         try {
-          const progress = (fraction: number) => setUploads((u) => u.map((x) => (x.id === id ? { ...x, fraction } : x)));
-          const entry = anonymous && anonReady ? await client.uploadAnonymously(folder, file, file.name, progress) : await client.upload(folder, file, file.name, progress);
-          setUploads((u) => u.map((x) => (x.id === id ? { ...x, fraction: 1, state: "done", ref: entry.swarmRef } : x)));
-          files.reload();
+          const entry = anonymously
+            ? await client.uploadAnonymously(folder, file, file.name, progress)
+            : await client.upload(folder, file, file.name, progress);
+          setUploads((items) => items.map((x) => x.id === id ? { ...x, fraction: 1, state: "done", ref: entry.swarmRef } : x));
         } catch (error) {
-          setUploads((u) => u.map((x) => (x.id === id ? { ...x, state: "failed", error } : x)));
+          setUploads((items) => items.map((x) => x.id === id ? { ...x, state: "failed", error } : x));
         }
       }
-    },
-    [client, folder, files, anonymous, anonReady],
-  );
+      reloaders.current.files.reload();
+    });
+  }, [client, folder]);
+
+  const onFiles = (list: File[]) => {
+    if (anonymous && !anonReady) setSignedFiles(list);
+    else enqueueFiles(list, anonymous && anonReady);
+  };
 
   const open = async (file: FileEntry) => {
-    setPreview({ file, blob: null, error: null });
+    const pending = { file, blob: null, error: null };
+    setPreview(pending);
     try {
       const blob = await client.download(file);
-      setPreview({ file, blob, error: null });
+      setPreview((current) => current === pending ? { file, blob, error: null } : current);
     } catch (error) {
-      setPreview({ file, blob: null, error });
+      setPreview((current) => current === pending ? { file, blob: null, error } : current);
     }
   };
 
@@ -252,7 +270,9 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const role = f.myAccess?.role;
   const canWrite = role === "owner" || role === "manager" || role === "editor";
   const canManage = role === "owner" || role === "manager";
-  const readable = (files.data ?? []).filter((x) => x.readable).length;
+  const readable = (files.data ?? []).filter((x) => x.readable);
+  const canLink = role === "owner";
+  const canOfferLink = canLink && readable.length > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -263,63 +283,80 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
         <ArrowLeft size={16} aria-hidden /> Back
       </Link>
 
-      <FolderHeader folder={f} now={now} badge={<LiveBadge status={live} />}>
+      <FolderHeader folder={f} now={now}>
+        {canWrite && f.kind !== "group" && (
+          <Button variant="primary" disabled={f.refreshPending} onClick={() => picker.current?.click()}>
+            <Upload size={16} aria-hidden /> Upload
+          </Button>
+        )}
         {canManage && (
-          <Button variant="primary" onClick={() => setShareOpen(true)}>
+          <Button variant={f.kind === "group" ? "primary" : undefined} onClick={() => f.kind === "group" ? setShareOpen(true) : setShareTarget("folder")}>
             <Share2 size={16} aria-hidden /> {f.kind === "group" ? "Add to group" : "Share"}
           </Button>
         )}
-        {canManage && f.kind !== "group" && (
-          <Button onClick={() => setNewOpen(true)}>
-            <FolderPlus size={16} aria-hidden /> New folder
-          </Button>
-        )}
-        {readable > 0 && (
-          <Button
-            pending={zipProgress !== null}
-            onClick={async () => {
-              setZipError(null);
-              setZipProgress(0);
-              try {
-                const all = await client.downloadFolder(folder, setZipProgress);
-                saveBlob(await makeZip(all), `${f.displayName}.zip`);
-              } catch (e) {
-                setZipError(e);
-              } finally {
-                setZipProgress(null);
-              }
-            }}
-          >
-            <FolderDown size={16} aria-hidden />
-            {zipProgress === null ? "Download folder" : `Downloading ${Math.round(zipProgress * 100)}%`}
-          </Button>
-        )}
-        <Link href={`/public?f=${folder}`} className={buttonClass("quiet")}>
-          <Eye size={16} aria-hidden /> Public view
-        </Link>
-        <a
-          href={`${config.explorerUrl}/address/${folder}`}
-          target="_blank"
-          rel="noreferrer noopener"
-          title="This folder is its own ENS registry contract on Sepolia"
-          className={buttonClass("quiet")}
-        >
-          <ExternalLink size={16} aria-hidden /> View on Etherscan
-        </a>
+        <details className="relative" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}>
+          <summary aria-label="Folder options" className="flex min-h-10 cursor-pointer list-none items-center rounded-full border border-line bg-card px-3 hover:bg-action-soft [&::-webkit-details-marker]:hidden">
+            <MoreHorizontal size={19} aria-hidden />
+          </summary>
+          <div className="absolute right-0 top-full z-20 mt-2 grid min-w-48 rounded-xl border border-line bg-card p-1.5 shadow-lg"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest("a,button")) event.currentTarget.closest("details")!.open = false;
+            }}>
+            {canManage && f.kind !== "group" && (
+              <button className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-action-soft" onClick={() => setNewOpen(true)}>
+                <FolderPlus size={16} aria-hidden /> New folder
+              </button>
+            )}
+            {canWrite && f.kind !== "group" && (
+              <button className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-action-soft" onClick={() => setUploadOptionsOpen(true)}>
+                <Upload size={16} aria-hidden /> Upload options
+              </button>
+            )}
+            {readable.length > 0 && (
+              <button className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-action-soft" disabled={zipProgress !== null} onClick={async () => {
+                setZipError(null);
+                setZipProgress(0);
+                try {
+                  const all = await client.downloadFolder(folder, setZipProgress);
+                  saveBlob(await makeZip(all), `${f.displayName}.zip`);
+                } catch (error) {
+                  setZipError(error);
+                } finally {
+                  setZipProgress(null);
+                }
+              }}>
+                <FolderDown size={16} aria-hidden /> Download folder
+              </button>
+            )}
+            <Link href={`/public?f=${folder}`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-action-soft">
+              <Eye size={16} aria-hidden /> Public view
+            </Link>
+            <a href={`${config.explorerUrl}/address/${folder}`} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-action-soft">
+              <ExternalLink size={16} aria-hidden /> View on Etherscan
+            </a>
+          </div>
+        </details>
       </FolderHeader>
       <ErrorNote error={zipError} />
-
+      {zipProgress !== null && <p role="status" className="text-sm text-muted">Downloading folder · {Math.round(zipProgress * 100)}%</p>}
       {f.refreshPending && <RefreshPendingBanner />}
 
-      {canWrite && f.kind !== "group" && <AnonymousUploads client={client} folder={folder} on={anonymous} onChange={setAnonymous} onReady={setAnonReady} />}
-
       {canWrite && f.kind !== "group" && (
-        <UploadDropzone
-          onFiles={onFiles}
-          uploads={uploads.map((u) => ({ ...u, paddedBytes: u.ref ? paddedFor(receipts, u.ref) : undefined }))}
-          disabled={f.refreshPending}
-          disabledReason="Uploads are paused until the keys are refreshed."
-        />
+        <>
+          <div hidden={!uploadOptionsOpen}>
+            <AnonymousUploads client={client} folder={folder} on={anonymous} onChange={setAnonymous} onReady={setAnonReady} />
+            <div className="mt-2 flex items-center justify-between"><LiveBadge status={live} /><Button variant="quiet" onClick={() => setUploadOptionsOpen(false)}>Close upload options</Button></div>
+          </div>
+          <UploadDropzone
+            picker={picker}
+            onFiles={onFiles}
+            uploads={uploads.map((u) => ({ ...u, paddedBytes: u.ref ? paddedFor(receipts, u.ref) : undefined }))}
+            disabled={f.refreshPending}
+            disabledReason="Uploads are paused until the keys are refreshed."
+          />
+        </>
       )}
 
       {subfolders.data && subfolders.data.length > 0 && (
@@ -331,7 +368,12 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
 
       {f.kind !== "group" && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-muted">Files</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Files{files.data ? ` · ${files.data.length}` : ""}</h2>
+            <button type="button" className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-action hover:bg-action-soft" onClick={() => setAccessOpen(true)}>
+              <Users size={16} aria-hidden /> {canManage ? "Manage access" : "View access"}
+            </button>
+          </div>
           {files.loading && !files.data && <Skeleton />}
           <ErrorNote error={files.error} />
           <ErrorNote error={fileError} />
@@ -347,18 +389,17 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
                 client.download(file).then((b) => saveBlob(b, file.name ?? "file"), setFileError);
               }}
               onVersions={setVersionsOf}
-              onLink={role === "owner" ? setLinkFor : undefined}
+              onLink={canManage ? setShareTarget : undefined}
               onDelete={canManage ? setDeleting : undefined}
-              proved={proved.data ?? undefined}
               onProof={setProofOf}
             />
           )}
         </section>
       )}
 
-      {!(members.error && (members.error as { code?: string }).code === "NOT_AUTHORIZED") && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-muted">{f.kind === "group" ? "In this group" : "Who holds a ticket"}</h2>
+      {showAccess && (
+        <AccessPanel inline={f.kind === "group"} onClose={() => setAccessOpen(false)}>
+          {f.kind === "group" && <h2 className="text-sm font-medium text-muted">In this group</h2>}
           {f.kind === "group" && groupOwner.data?.folder === folder && (
             <Ticket
               address={groupOwner.data.address}
@@ -406,7 +447,57 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
               }}
             />
           )}
-        </section>
+        </AccessPanel>
+      )}
+
+      {shareTarget && (
+        <Dialog open onClose={() => setShareTarget(null)} title={shareTarget === "folder" ? `Share ${f.displayName}` : `Share ${shareTarget.name}`}>
+          <div className="grid gap-3">
+            <button className="flex items-start gap-3 rounded-xl border border-line p-4 text-left hover:border-action hover:bg-action-soft" onClick={() => {
+              setShareTarget(null);
+              setShareOpen(true);
+            }}>
+              <UserPlus size={20} aria-hidden className="mt-0.5 shrink-0 text-action" />
+              <span><strong className="block">Invite by ENS</strong><span className="text-sm text-muted">Give someone access to this folder.</span></span>
+            </button>
+            {canOfferLink && (
+              <button className="flex items-start gap-3 rounded-xl border border-line p-4 text-left hover:border-action hover:bg-action-soft" onClick={() => {
+                if (shareTarget === "folder") {
+                  if (readable.length === 1) setLinkFor(readable[0]!);
+                  else setChooseFile(true);
+                } else setLinkFor(shareTarget);
+                setShareTarget(null);
+              }}>
+                <Link2 size={20} aria-hidden className="mt-0.5 shrink-0 text-action" />
+                <span><strong className="block">Copy expiring link</strong><span className="text-sm text-muted">Anyone with the link can open one file until it expires.</span></span>
+              </button>
+            )}
+          </div>
+        </Dialog>
+      )}
+      {chooseFile && (
+        <Dialog open onClose={() => setChooseFile(false)} title="Choose a file to share">
+          <ul className="max-h-72 divide-y divide-line overflow-auto">
+            {readable.map((file) => <li key={file.fileId}>
+              <button className="w-full rounded-lg px-3 py-2 text-left hover:bg-action-soft" onClick={() => {
+                setChooseFile(false);
+                setLinkFor(file);
+              }}>{file.name}</button>
+            </li>)}
+          </ul>
+        </Dialog>
+      )}
+      {signedFiles && (
+        <Dialog open onClose={() => setSignedFiles(null)} title="Anonymous upload unavailable">
+          <p className="text-sm text-muted">Anonymous uploads need enough active writers. You can wait, or upload these files with your member address visible.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="quiet" onClick={() => setSignedFiles(null)}>Cancel</Button>
+            <Button variant="primary" onClick={() => {
+              enqueueFiles(signedFiles, false);
+              setSignedFiles(null);
+            }}>Upload with my address</Button>
+          </div>
+        </Dialog>
       )}
 
       {shareOpen && (

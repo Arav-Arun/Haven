@@ -6,11 +6,10 @@ import { getAddress, isAddressEqual, parseEventLogs } from "viem";
 import { sepolia } from "viem/chains";
 
 import { EXPLORERS, haven } from "../addresses";
-import { keyCopyOp, rosterOp, sendGlm, weekBucket, welcomeOp, writeEntities, type CreateOp } from "../arkiv";
-import { accessOf, driveOwner, grantRoleUntil, revokeAccess, roleOf, scanLogs } from "../ens";
-import { chainHead, epochKeyFor, rosterKey } from "../epochs";
+import { rosterOp, sendGlm, weekBucket, welcomeOp, writeEntities, type CreateOp } from "../arkiv";
+import { accessOf, changeAccess, driveOwner, roleOf, scanLogs } from "../ens";
+import { chainHead, EpochKeyChain, rosterKey } from "../epochs";
 import { driveRegistryAbi } from "../generated";
-import { sealKeyCopy, type KeyCopy } from "../keycopies";
 import { type StepSink } from "../receipts";
 import { sealRoster, type Roster, type RosterMember } from "../records";
 import { createWelcome } from "../stealth";
@@ -18,13 +17,18 @@ import { scheduleOf } from "../validator";
 
 import type { ClientCore } from "./core";
 import { MEMBER_TGLM, MANAGER_ETH, LOW_TGLM, now, shareGas, lower, compressed, type FolderInfo, GROUP_RULE, INHERITED, type Holding, type FolderKeys } from "./shared";
-import { latestRoster, readFolder, writeVersion } from "./folder-state";
+import { latestRoster, memberCopyOp, readFolderSummary, writeVersion } from "./folder-state";
 import { ensureGas } from "./gas";
 import { holding } from "./holdings";
 import { ring } from "./live";
 
 /** Arkiv allows about this many creates per transaction comfortably within half a block's gas. */
 const OPS_PER_TX = 16;
+
+function expiredCandidates(roster: Roster): Address[] {
+  const at = now();
+  return [...roster.managers, ...roster.members].filter((m) => m.until !== null && m.until <= at).map((m) => m.address);
+}
 
 /**
  * Adds people to a folder: per person a fresh stealth address, the onchain grant, gas for writers, then welcome notes,
@@ -49,33 +53,15 @@ export async function addMembers(
   const v = current.version;
   const rotation = fk.reading.versions.get(v)!;
   const fsCopy = fk.copies.get(v)!;
-  const head = chainHead(fsCopy.key);
+  const chain = new EpochKeyChain(chainHead(fsCopy.key));
   const ops: CreateOp[] = [];
   const added: RosterMember[] = [];
   if (people.length) await (gas ?? ensureGas(ctx, h, shareGas(opts.role, people.length), step));
-  // A new manager's ETH is waited for at the end, together with the Arkiv writes, instead of before the next step.
-  const managerGas: Promise<void>[] = [];
   for (const p of people) {
     const welcome = await createWelcome({ recipientSpendingPublicKey: p.key, folder: f });
     const S = welcome.stealthAddress;
     step({ kind: "check", label: `New private address for ${people.length > 1 ? p.name : "this member"}`, detail: S, ok: true });
-    // The Sepolia grant and the member's Arkiv gas are on different chains, so they go at the same time.
-    await Promise.all([
-      grantRoleUntil(ctx.sepoliaWriter(h.key, step, h.address), f, S, opts.role, opts.until, step),
-      opts.role !== "viewer"
-        ? sendGlm(ctx.arkivWriter(h.key, step, h.address), S, MEMBER_TGLM, step, "Gas for the new member (tGLM, from this folder's key)")
-        : Promise.resolve(),
-    ]);
-    if (opts.role === "manager") {
-      const w = ctx.sepoliaWriter(h.key, step, h.address);
-      const hash = await w.serialize!(() => w.wallet.sendTransaction({ account: w.wallet.account, chain: sepolia, to: S, value: MANAGER_ETH }));
-      const landed = w.public.waitForTransactionReceipt({ hash }).then(() => {
-        step({ kind: "sepolia-tx", label: "Gas for the new manager (Sepolia ETH)", hash, explorerUrl: `${EXPLORERS.sepolia}/tx/${hash}`, ok: true });
-      });
-      landed.catch(() => undefined); // awaited below; this only keeps an early failure from being reported as unhandled
-      managerGas.push(landed);
-    }
-    added.push({
+    const member: RosterMember = {
       address: S,
       memberKey: welcome.memberKey,
       role: opts.role,
@@ -86,14 +72,8 @@ export async function addMembers(
       ...(p.rule ? { rule: p.rule } : {}),
       ...(p.holder ? { holder: p.holder } : {}),
       ...(p.rule ? { sharedKey: p.key } : {}),
-    });
-    const copy: KeyCopy | null =
-      opts.role === "manager"
-        ? { kind: "secret", version: v, key: fsCopy.key }
-        : (() => {
-            const e = epochKeyFor(head, scheduleOf(rotation), opts.until);
-            return e ? { kind: "epoch" as const, version: v, ...e } : null;
-          })();
+    };
+    added.push(member);
     ops.push(
       welcomeOp({
         folder: f,
@@ -103,7 +83,38 @@ export async function addMembers(
         until: opts.until,
       }),
     );
-    if (copy) ops.push(keyCopyOp({ folder: f, recipient: S, version: v, sealed: await sealKeyCopy(welcome.memberKey, f, copy), until: opts.until }));
+    const op = await memberCopyOp(f, v, fsCopy.key, chain, scheduleOf(rotation), member);
+    if (op) ops.push(op);
+  }
+  // Finish constructing all encrypted copies before submitting a team change. A rejected batch
+  // must not publish welcome notes or fund a team that never received access.
+  const managerGas: Promise<void>[] = [];
+  if (added.length) {
+    const writer = ctx.sepoliaWriter(h.key, step, h.address);
+    const grant = changeAccess(writer, f, { grant: added, expired: expiredCandidates(current.roster) }, step);
+    const fund = async () => {
+      if (opts.role === "viewer") return;
+      for (const { address } of added) {
+        await sendGlm(ctx.arkivWriter(h.key, step, h.address), address, MEMBER_TGLM, step, "Gas for the new member (tGLM, from this folder's key)");
+      }
+    };
+    if (added.length === 1) await Promise.all([grant, fund()]);
+    else {
+      await grant;
+      await fund();
+    }
+    if (opts.role === "manager") {
+      for (const { address } of added) {
+        const hash = await writer.serialize!(() => writer.wallet.sendTransaction({ account: writer.wallet.account, chain: sepolia, to: address, value: MANAGER_ETH }));
+        const landed = writer.public.waitForTransactionReceipt({ hash }).then(({ status }) => {
+          const ok = status === "success";
+          step({ kind: "sepolia-tx", label: "Gas for the new manager (Sepolia ETH)", hash, explorerUrl: `${EXPLORERS.sepolia}/tx/${hash}`, ok });
+          if (!ok) throw new DriveError("NETWORK", "Manager gas transfer reverted.");
+        });
+        landed.catch(() => undefined); // awaited alongside the Arkiv writes below
+        managerGas.push(landed);
+      }
+    }
   }
   const managers = added.filter((m) => m.role === "manager");
   const members = added.filter((m) => m.role !== "manager");
@@ -150,7 +161,7 @@ export async function folderOwner(ctx: ClientCore, folder: Address): Promise<Add
 export async function listMembers(ctx: ClientCore, folder: Address): Promise<(Member & { rule?: string; inherited?: boolean })[]> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  const fk = await readFolder(ctx, f, h);
+  const fk = await readFolderSummary(ctx, f, h);
   const current = await latestRoster(ctx, f, fk, h);
   const reader = ctx.arkiv(undefined, h.address);
   if (current) {
@@ -226,10 +237,10 @@ export async function removeMembers(
   rosterEdit?: (r: Roster) => Roster,
 ) {
   await ensureGas(ctx, h, { sepolia: true, arkiv: true }, step);
-  for (const a of addresses) {
-    const access = await accessOf(ctx.sepolia(step, h.address), f, a);
-    if (access.roles !== 0n) await revokeAccess(ctx.sepoliaWriter(h.key, step, h.address), f, a, step);
-  }
+  const writer = ctx.sepoliaWriter(h.key, step, h.address);
+  const unique = [...new Set(addresses.map((a) => getAddress(a)))];
+  const access = await Promise.all(unique.map((a) => accessOf(writer.public, f, a)));
+  await changeAccess(writer, f, { revoke: unique.filter((_, i) => access[i]!.roles !== 0n) }, step);
   const gone = new Set(addresses.map(lower));
   const keep = (m: RosterMember) => !gone.has(lower(m.address));
   let roster: Roster = { ...current.roster, managers: current.roster.managers.filter(keep), members: current.roster.members.filter(keep) };
@@ -242,20 +253,14 @@ export async function grantExisting(ctx: ClientCore, f: Address, h: Holding, fk:
   const v = current.version;
   const rotation = fk.reading.versions.get(v)!;
   const fsCopy = fk.copies.get(v)!;
-  const head = chainHead(fsCopy.key);
+  const chain = new EpochKeyChain(chainHead(fsCopy.key));
   await ensureGas(ctx, h, { sepolia: true, arkiv: true }, step);
   const ops: CreateOp[] = [];
   for (const m of people) {
-    await grantRoleUntil(ctx.sepoliaWriter(h.key, step, h.address), f, m.address, m.role, m.until, step);
-    const copy: KeyCopy | null =
-      m.role === "manager"
-        ? { kind: "secret", version: v, key: fsCopy.key }
-        : (() => {
-            const e = epochKeyFor(head, scheduleOf(rotation), m.until);
-            return e ? { kind: "epoch" as const, version: v, ...e } : null;
-          })();
-    if (copy) ops.push(keyCopyOp({ folder: f, recipient: m.address, version: v, sealed: await sealKeyCopy(m.memberKey, f, copy), until: m.until }));
+    const op = await memberCopyOp(f, v, fsCopy.key, chain, scheduleOf(rotation), m);
+    if (op) ops.push(op);
   }
+  await changeAccess(ctx.sepoliaWriter(h.key, step, h.address), f, { grant: people, expired: expiredCandidates(current.roster) }, step);
   const inherited = people.map((m) => ({ ...m, rule: INHERITED }));
   const roster: Roster = {
     ...current.roster,

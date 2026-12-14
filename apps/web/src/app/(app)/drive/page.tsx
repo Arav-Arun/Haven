@@ -1,14 +1,28 @@
 "use client";
 
+import { hasInboxFiles } from "@haven/platform";
 import type { Address } from "@haven/types";
 import { Skeleton } from "@haven/ui";
 import { HardDrive } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { FolderListPage } from "@/components/FolderListPage";
 import { FolderView } from "@/components/FolderView";
 import { RequireIdentity } from "@/components/Gate";
 import { SharedInbox } from "@/components/SharedInbox";
+
+function PendingShares() {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    void hasInboxFiles().then(setWaiting).catch(() => undefined);
+  }, []);
+  return waiting ? (
+    <Link href="/drive/?shared" className="mb-4 inline-block text-sm font-semibold text-action">
+      Review files waiting on this device
+    </Link>
+  ) : null;
+}
 
 // One static page for the whole drive: the folder is in ?f=, so the same build works on Vercel and from Swarm,
 // which can't rewrite paths.
@@ -26,18 +40,21 @@ function Drive() {
         ) : f ? (
           <FolderView key={f} client={client} folder={f} />
         ) : (
-          <FolderListPage
-            client={client}
-            which="root"
-            title="My drive"
-            intro="Folders under your name. Anyone can see that they exist, never what's in them or who you shared them with."
-            empty={{
-              icon: <HardDrive size={22} />,
-              title: "No folders yet",
-              body: "Make a folder, drop files in, and share it with an ENS name.",
-            }}
-            action="New folder"
-          />
+          <>
+            <PendingShares />
+            <FolderListPage
+              client={client}
+              which="root"
+              title="My drive"
+              intro="Organize encrypted files and choose who gets access."
+              empty={{
+                icon: <HardDrive size={22} />,
+                title: "No folders yet",
+                body: "Make a folder, drop files in, and share it with an ENS name.",
+              }}
+              action="New folder"
+            />
+          </>
         )
       }
     </RequireIdentity>

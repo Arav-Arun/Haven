@@ -134,9 +134,24 @@ export function createAnonFetch(opts: CreateAnonFetchOptions): AnonFetch {
   });
 
   let anyHttps = false;
-  workerPromise
+  let closed = false;
+  let connected = false;
+  const ready = workerPromise.then(async (worker) => {
+    await worker.ready;
+    connected = true;
+    return worker;
+  });
+  let startTimer: ReturnType<typeof setTimeout>;
+  const startDeadline = new Promise<never>((_, reject) => {
+    startTimer = setTimeout(() => reject(new Error("The private network didn't start in this browser.")), START_TIMEOUT_MS);
+  });
+  const started = Promise.race([ready, startDeadline]).finally(() => clearTimeout(startTimer));
+  void started.catch((e: unknown) => {
+    if (!closed) setStatus({ network: opts.network, state: "failed", detail: e instanceof Error ? e.message : String(e) });
+  });
+  void ready
     .then(async (w) => {
-      await w.ready;
+      if (closed) return;
       setStatus({ network: opts.network, state: "ready", detail: info.label });
       if (!opts.probeUrl) return;
       try {
@@ -145,71 +160,40 @@ export function createAnonFetch(opts: CreateAnonFetchOptions): AnonFetch {
       } catch {
         anyHttps = false;
       }
+      if (closed || status.state !== "ready") return;
       setStatus({
         network: opts.network,
         state: "ready",
         detail: `${info.label}: ${anyHttps ? "routes all requests" : "routes JSON-RPC only"}`,
       });
     })
-    .catch((e: unknown) => setStatus({ network: opts.network, state: "failed", detail: e instanceof Error ? e.message : String(e) }));
+    .catch(() => undefined);
 
-  // A worker that never loads (its iframe blocked, a network that never answers) must not leave every call waiting
-  // for ever: after START_TIMEOUT_MS calls fail with a reason, and the status says so.
-  let started = false;
-  void workerPromise.then(() => (started = true), () => undefined);
-  const startDeadline = new Promise<never>((_, reject) =>
-    setTimeout(() => {
-      if (started) return;
-      const detail = "The private network didn't start in this browser, so requests go direct.";
-      setStatus({ network: opts.network, state: "failed", detail });
-      reject(new Error(detail));
-    }, START_TIMEOUT_MS),
-  );
-  startDeadline.catch(() => undefined);
-
-  // The mixnet's exits are a small shared pool, and now and then none is free ("No exit offers TLS tunnels") or a relay
-  // is too slow. A request is tried again a couple of times; if it still can't go privately, it goes direct, and the
-  // status says so (so receipts mark it "direct") until a private request gets through again.
-  let degraded = false;
-  const plain = globalThis.fetch.bind(globalThis);
-  // Only "no exit" failures: the request was never sent, so trying again (or direct) can't make anything happen twice.
-  // A timeout may have reached the server, so it is not retried here (the client repeats only the calls that are safe).
+  // Retry only when the worker confirms it could not find an exit, before the request was sent.
   const transient = (e: unknown) => /no ?tunnel|no exit|NoTunnelExit/i.test(e instanceof Error ? `${e.name} ${e.message}` : String(e));
   const routed = (isolationKey?: string): typeof fetch =>
     (async (input: RequestInfo | URL, init?: RequestInit) => {
-      // A worker that never starts (blocked in this browser, or no network) must not stop the app: requests go direct,
-      // and the status says so.
-      let worker: Awaited<typeof workerPromise>;
-      try {
-        worker = await Promise.race([workerPromise, startDeadline]);
-      } catch (e) {
-        degraded = true;
-        if (status.state !== "failed") setStatus({ network: opts.network, state: "failed", detail: e instanceof Error ? e.message : String(e) });
-        return plain(input as string | URL | Request, init);
-      }
+      if (closed) throw new Error("The private network is closed.");
+      const worker = await (connected ? ready : started);
+      if (closed) throw new Error("The private network is closed.");
       const anonInit = isolationKey ? { ...init, anonOptions: { isolationKey } } : init;
       let last: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await worker.fetch(input as string | URL | Request, anonInit);
-          if (degraded) {
-            degraded = false;
+          if (status.state === "failed" && !closed) {
             setStatus({ network: opts.network, state: "ready", detail: info.label });
           }
           return res;
         } catch (e) {
           last = e;
           if (!transient(e)) throw e;
-          await new Promise((ok) => setTimeout(ok, 1000 * (attempt + 1)));
+          if (attempt < 2) await new Promise((ok) => setTimeout(ok, 1000 * (attempt + 1)));
         }
       }
-      degraded = true;
-      setStatus({
-        network: opts.network,
-        state: "failed",
-        detail: `No private-network exit is free right now, so requests go direct until one is (${last instanceof Error ? last.message : String(last)})`,
-      });
-      return plain(input as string | URL | Request, init);
+      const detail = "No private-network exit is free right now. Try again shortly.";
+      if (!closed) setStatus({ network: opts.network, state: "failed", detail });
+      throw new Error(detail, { cause: last });
     }) as typeof fetch;
 
   return {
@@ -221,6 +205,7 @@ export function createAnonFetch(opts: CreateAnonFetchOptions): AnonFetch {
     status: () => status,
     onStatus,
     close: () => {
+      closed = true;
       void workerPromise.then((w) => w.close()).catch(() => undefined);
       setStatus({ network: opts.network, state: "failed", detail: "closed" });
     },

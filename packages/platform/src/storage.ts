@@ -26,9 +26,8 @@ function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
 
 /**
  * IndexedDB store. Every value is encrypted with AES-GCM under a non-extractable key that also
- * lives in IndexedDB: the key can be used by this origin but never read out as bytes. This protects
- * against someone copying the browser profile's files; it does not protect against code running on
- * our origin (XSS), which is why the apps ship a strict CSP and no third-party scripts.
+ * lives in IndexedDB. Code running on this origin can still use that key. New records authenticate
+ * the database and entry names. Existing IV-prefixed records upgrade on their next write.
  */
 export function createWebStorage(opts: { dbName?: string; idb?: IDBFactory } = {}): KeyValueStore {
   const factory = opts.idb ?? globalThis.indexedDB;
@@ -50,36 +49,61 @@ export function createWebStorage(opts: { dbName?: string; idb?: IDBFactory } = {
   const store = async (name: "values" | "meta", mode: IDBTransactionMode) =>
     (await db()).transaction(name, mode).objectStore(name);
 
-  const wrappingKey = () =>
-    (keyPromise ??= (async () => {
-      const existing = (await idbRequest((await store("meta", "readonly")).get("wrapping-key"))) as CryptoKey | undefined;
-      if (existing) return existing;
-      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-      await idbRequest((await store("meta", "readwrite")).put(key, "wrapping-key"));
+  // Request success can precede a failed transaction (for example, when out of storage).
+  const commit = (req: IDBRequest) => new Promise<void>((resolve, reject) => {
+    const tx = req.transaction!;
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(req.error ?? tx.error ?? new Error("Storage write aborted"));
+  });
+
+  const readKey = async (): Promise<CryptoKey | undefined> =>
+    idbRequest((await store("meta", "readonly")).get("wrapping-key"));
+
+  async function loadKey(): Promise<CryptoKey> {
+    const existing = await readKey();
+    if (existing) return existing;
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    try {
+      await commit((await store("meta", "readwrite")).add(key, "wrapping-key"));
       return key;
-    })());
+    } catch (error) {
+      // Another tab can win the first-use race while we generate a key. Never replace its key.
+      if ((error as DOMException).name === "ConstraintError") {
+        const winner = await readKey();
+        if (winner) return winner;
+      }
+      throw error;
+    }
+  }
+
+  const wrappingKey = () => (keyPromise ??= loadKey().catch((error) => {
+    keyPromise = null;
+    throw error;
+  }));
+  const context = (key: string) => new TextEncoder().encode(JSON.stringify(["haven", dbName, key, 2]));
 
   return {
     async get(key) {
-      const sealed = (await idbRequest((await store("values", "readonly")).get(key))) as Uint8Array | undefined;
-      if (!sealed) return null;
-      const iv = sealed.slice(0, 12);
-      const data = sealed.slice(12);
-      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await wrappingKey(), data);
+      const raw = await idbRequest((await store("values", "readonly")).get(key));
+      if (raw === undefined) return null;
+      const legacy = raw instanceof Uint8Array;
+      const sealed = legacy ? raw : raw?.version === 2 ? raw.sealed : null;
+      if (!(sealed instanceof Uint8Array) || sealed.length < 28) throw new Error("Invalid stored record");
+      const params = { name: "AES-GCM", iv: sealed.slice(0, 12), additionalData: legacy ? undefined : context(key) };
+      const plain = await crypto.subtle.decrypt(params, await wrappingKey(), sealed.subarray(12) as BufferSource);
       return new Uint8Array(plain);
     },
     async set(key, value) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const data = new Uint8Array(
-        await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await wrappingKey(), value as BufferSource),
-      );
-      const sealed = new Uint8Array(12 + data.length);
-      sealed.set(iv, 0);
-      sealed.set(data, 12);
-      await idbRequest((await store("values", "readwrite")).put(sealed, key));
+      const params = { name: "AES-GCM", iv, additionalData: context(key) };
+      const data = await crypto.subtle.encrypt(params, await wrappingKey(), value as BufferSource);
+      const sealed = new Uint8Array(12 + data.byteLength);
+      sealed.set(iv);
+      sealed.set(new Uint8Array(data), 12);
+      await commit((await store("values", "readwrite")).put({ version: 2, sealed }, key));
     },
     async delete(key) {
-      await idbRequest((await store("values", "readwrite")).delete(key));
+      await commit((await store("values", "readwrite")).delete(key));
     },
   };
 }

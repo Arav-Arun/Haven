@@ -2,8 +2,8 @@
 
 // The front page as one continuous shot, driven by scroll. The camera starts on the landing page's sky, dives
 // through the cloud as it parts, flies at one glass tower and through its single frosted pane, follows a claim
-// ticket out into a sky of identical tickets, watches the city through sunset into night, and rises back above the
-// cloud at dawn. Scroll is the clock: the sky turns with it.
+// ticket out into a sky of identical tickets, and watches the city through sunset into night.
+// Scroll is the clock: the sky turns with it.
 //
 // One sticky stage holds two planes. The world (sky, cloud, city) is drawn at 1920x1080 and scaled to cover the
 // screen, sliding sideways on narrow screens to keep what matters in view. The words sit on top in normal, responsive
@@ -12,15 +12,13 @@
 
 import { encryptPadded, paddedSize, randomBytes, utf8 } from "@haven/core";
 import { FxLabel } from "@haven/ui";
-import Lenis from "lenis";
-import "lenis/dist/lenis.css";
 import { ArrowRight, Check, Lock } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { HavenLine, HavenLogo } from "@/components/landing/Logo";
-import { PullUpFooter } from "@/components/SiteFooter";
+import { SiteFooter } from "@/components/SiteFooter";
 import { Faq, Networks, Privacy } from "@/components/landing/More";
-import { useDrive } from "@/lib/drive";
 import { bank, farBank, mass, rng, skyline, wisps } from "./textures";
 import { paneRect, tower, type TowerSpec } from "./tower";
 import "./story.css";
@@ -28,7 +26,7 @@ import "./story.css";
 const W = 1920;
 const H = 1080;
 /** Length of the story in "beats"; the track is DUR * BEAT_VH of scroll. */
-const DUR = 40;
+const DUR = 33;
 const BEAT_VH = 11;
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -109,12 +107,47 @@ function at(t: number) {
   return { x: l[1], y: l[2] };
 }
 
-export function Story() {
-  const { identity, restoring } = useDrive();
-  const signedIn = !restoring && !!identity;
-  const primary = signedIn ? { href: "/drive", label: "Open my drive" } : { href: "/onboarding", label: "Start sharing" };
+function Laurel() {
+  return (
+    <svg className="story-laurel" viewBox="0 0 40 64" aria-hidden="true">
+      <path d="M36 61Q3 44 15 12" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M14 16Q11 7 22 1Q22 11 14 16Z" />
+      {[[13, 24, 0], [13, 34, -14], [16, 44, -32], [22, 52, -49], [31, 59, -65]].map(([x, y, angle]) => (
+        <path key={y} transform={`translate(${x} ${y}) rotate(${angle})`}
+          d="M0 0Q-9-4-10-16Q-1-12 0 0ZM1 0Q1-9 10-13Q8-3 1 0Z" />
+      ))}
+    </svg>
+  );
+}
 
-  const [tex, setTex] = useState<Tex | null>(null);
+function WinnerBadge() {
+  return (
+    <a
+      className="story-award"
+      href="https://ethglobal.com/showcase/haven-n0kr8"
+      target="_blank"
+      rel="noopener noreferrer"
+      title="View Haven’s Arkiv + Swarm bonus (from scratch) award on ETHGlobal"
+    >
+      <Laurel />
+      <span className="story-award-medal">
+        {/* Official square mark from cdn.ethglobal.com/events/mumbai/square-logo/default.png */}
+        <Image src="/ethglobal-mumbai-2026.png" width={414} height={418} loading="eager" alt="" />
+        <span>
+          <strong>ETHGlobal Mumbai 2026</strong>
+          <span>Arkiv + Swarm Track Winner</span>
+        </span>
+      </span>
+      <Laurel />
+    </a>
+  );
+}
+
+export function Story() {
+  // Keep the public tour independent of wallet initialization. Onboarding handles returning sessions.
+  const primary = { href: "/onboarding", label: "Start sharing" };
+  const [tex, setTex] = useState<Partial<Tex>>({});
+  const redraw = useRef<(() => void) | null>(null);
   const track = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const els = useRef<Record<string, HTMLElement | SVGElement | null>>({});
@@ -144,8 +177,8 @@ export function Story() {
     return out;
   }, []);
 
-  const heroTower = useMemo(() => tower({ ...HERO_TOWER, reflect: tex?.bank }), [tex]);
-  const vcTower = useMemo(() => tower({ ...VC_TOWER, reflect: tex?.sunWisp }), [tex]);
+  const heroTower = useMemo(() => tex.bank ? tower({ ...HERO_TOWER, reflect: tex.bank }) : "", [tex.bank]);
+  const vcTower = useMemo(() => tex.sunWisp ? tower({ ...VC_TOWER, reflect: tex.sunWisp }) : "", [tex.sunWisp]);
 
   // Paint the textures once.
   useEffect(() => {
@@ -161,14 +194,19 @@ export function Story() {
       return f();
     };
     void (async () => {
-      const b = await paint(bank);
+      const b = await bank();
+      if (!live) return;
+      setTex({ bank: b });
       const fb = await paint(farBank);
+      if (!live) return;
       const ma = await paint(() => mass(31));
       const mb = await paint(() => mass(47));
       const sunWisp = await paint(() => wisps("sunwisp", 41, "#ffd2b4", "#9a6f9e"));
       const dayFar = await paint(() => skyline("day", "far"));
       const dayMid = await paint(() => skyline("day", "mid"));
       const dayNear = await paint(() => skyline("day", "near"));
+      if (!live) return;
+      setTex({ bank: b, farBank: fb, massA: ma, massB: mb, dayFar, dayMid, dayNear, sunWisp });
       const duskFar = await paint(() => skyline("dusk", "far"));
       const duskMid = await paint(() => skyline("dusk", "mid"));
       const nightFar = await paint(() => skyline("night", "far"));
@@ -207,7 +245,7 @@ export function Story() {
     });
     const ours = `${address.slice(0, 6)}…${address.slice(-4)}`;
     if (e.oursLabel) e.oursLabel.textContent = ours;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce), (max-height: 500px)");
     const layout = { s: 1, ox: 0, oy: 0, vw: 1, vh: 1 };
     const measure = () => {
       const st = stage.current;
@@ -217,8 +255,6 @@ export function Story() {
       layout.s = Math.max(layout.vw / W, layout.vh / H);
       layout.oy = (layout.vh - H * layout.s) / 2;
     };
-    measure();
-    window.addEventListener("resize", measure);
 
     // Only what changed is written: most elements sit still for most of the story, and rewriting every style on
     // every frame kept the browser restyling the whole scene.
@@ -240,7 +276,7 @@ export function Story() {
 
     const render = (t: number) => {
       // Where the camera looks, sideways, on screens narrower than the world.
-      const focus = lerp(lerp(960, SP.x, eio(seg(t, 24.5, 26.5))), 960, eio(seg(t, 34.6, 36.4)));
+      const focus = lerp(960, SP.x, eio(seg(t, 24.5, 26.5)));
       const spare = Math.max(0, (W * layout.s - layout.vw) / 2);
       layout.ox = (layout.vw - W * layout.s) / 2 + Math.max(-spare, Math.min(spare, (960 - focus) * layout.s));
       set("world", { transform: `translate(${layout.ox.toFixed(1)}px,${layout.oy.toFixed(1)}px) scale(${layout.s.toFixed(5)})` });
@@ -248,7 +284,7 @@ export function Story() {
 
       // ---- Sky: the day turns with the scroll ----
       const dusk = eio(seg(t, 23.8, 26)) * (1 - eio(seg(t, 30, 33)));
-      const night = eio(seg(t, 29.4, 32.6)) * (1 - eio(seg(t, 34.6, 36.8)));
+      const night = eio(seg(t, 29.4, 32.6));
       op("skyDusk", dusk);
       op("skyNight", night);
       op("stars", night);
@@ -257,7 +293,7 @@ export function Story() {
       set("sun", { transform: `translateY(${lerp(0, 230, eio(seg(t, 25.5, 29.6))).toFixed(1)}px)` });
       op("duskWisps", dusk * 0.9);
       set("duskWisps", { transform: `translateX(${(-t * 6).toFixed(1)}px)` });
-      const sparks = (1 - seg(t, 2.0, 2.6)) + 0.8 * seg(t, 16.2, 17) * (1 - seg(t, 23.4, 24)) + seg(t, 35, 36);
+      const sparks = (1 - seg(t, 2.0, 2.6)) + 0.8 * seg(t, 16.2, 17) * (1 - seg(t, 23.4, 24));
       (e.sparks?.childNodes ?? []).forEach((n, i) => {
         (n as HTMLElement).style.opacity = (sparks * (0.25 + 0.65 * (0.5 + 0.5 * Math.sin((t * 0.6 + (SPARKS[i]?.[2] ?? 0)) * Math.PI)))).toFixed(3);
       });
@@ -268,14 +304,10 @@ export function Story() {
       if (t < 15.9) {
         bY = -lerp(0, 760, dv); bS = lerp(1, 3.4, dv); bO = 1 - eio(seg(t, 2.9, 3.4));
         fY = -lerp(0, 420, dv); fS = lerp(1, 1.9, dv);
-      } else if (t < 34.6) {
+      } else {
         const k = eio(seg(t, 23.5, 24.9));
         bY = 280 - lerp(0, 1040, k); bS = lerp(1, 3.4, k); bO = seg(t, 15.9, 16.6) * (1 - eio(seg(t, 23.6, 24.15)));
         fY = 160 - lerp(0, 580, k); fS = lerp(1, 1.9, k);
-      } else {
-        const k = eo(seg(t, 34.6, 36.4));
-        bY = lerp(760, 0, k); bS = 1; bO = seg(t, 34.6, 35);
-        fY = lerp(420, 0, k); fS = 1;
       }
       set("bank", { transform: `translate(${(30 * Math.sin(t * 0.15)).toFixed(1)}px,${bY.toFixed(1)}px) scale(${bS.toFixed(4)})`, opacity: bO.toFixed(3) });
       set("farBank", { transform: `translate(${(-24 * Math.sin(t * 0.12)).toFixed(1)}px,${fY.toFixed(1)}px) scale(${fS.toFixed(4)})`, opacity: bO.toFixed(3) });
@@ -327,7 +359,7 @@ export function Story() {
         const v = win(t, 5.7 + i * 0.2, 6.1 + i * 0.2, 7.3, 7.7) * showCity;
         set(`peek${i}`, { opacity: v.toFixed(3), transform: `translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px)` });
       });
-      op("scrim", 0.85 * win(t, 5.3, 5.8, 9.6, 10.0) + 0.7 * win(t, 25.8, 26.4, 34.3, 34.8));
+      op("scrim", 0.85 * win(t, 5.3, 5.8, 9.6, 10.0) + 0.7 * seg(t, 25.8, 26.4));
       op("bloom", Math.max(ei(seg(t, 9.7, 10.3)) * (1 - eo(seg(t, 10.4, 11))), ei(seg(t, 15.5, 16)) * (1 - eo(seg(t, 16, 16.6)))));
 
       // ---- Inside the frosted room ----
@@ -365,12 +397,12 @@ export function Story() {
       const tear = eio(seg(t, 14.75, 15.25));
       const away = ei(seg(t, 15.2, 16));
       set("ticketStub", {
-        transform: `translate(${(30 * tear + 40 * away).toFixed(1)}px,${(-24 * tear - 300 * away).toFixed(1)}px) rotate(${(7 * tear).toFixed(2)}deg)`,
+        transform: `translate(${((layout.vw < 640 ? 8 : 30) * tear + 40 * away).toFixed(1)}px,${(-24 * tear - 300 * away).toFixed(1)}px) rotate(${((layout.vw < 640 ? 2 : 7) * tear).toFixed(2)}deg)`,
       });
       set("ticketMain", { transform: `translateY(${(10 * tear).toFixed(1)}px) rotate(${(-1.5 * tear).toFixed(2)}deg)`, opacity: (1 - 0.4 * away).toFixed(3) });
       op("noteKept", eo(seg(t, 15.0, 15.35)));
       op("noteChain", eo(seg(t, 15.0, 15.35)) * (1 - seg(t, 15.4, 15.8)));
-      if (e.tAddr) {
+      if (e.tAddr && t >= 13.2 && t <= 16) {
         const hx = "0123456789abcdef";
         const tick = Math.floor(t * 10);
         let txt = "0x";
@@ -379,7 +411,7 @@ export function Story() {
           if (t >= when) txt += address[i + 2];
           else if (t >= 13.9) txt += hx[(i * 7 + tick * 5) % 16];
         }
-        e.tAddr.textContent = txt;
+        if (e.tAddr.textContent !== txt) e.tAddr.textContent = txt;
       }
 
       // ---- A sky full of identical tickets ----
@@ -437,11 +469,11 @@ export function Story() {
       op("pClaims", eo(seg(t, 22.8, 23.1)));
 
       // ---- The city at evening: sunset into night ----
-      const evening = t < 37 ? eio(seg(t, 23.9, 24.8)) * (1 - seg(t, 36, 36.6)) : 0;
+      const evening = eio(seg(t, 23.9, 24.8));
       op("evening", evening);
       if (evening) {
-        const offE = 420 * (1 - eo(seg(t, 24, 26.2))) + lerp(0, 700, eio(seg(t, 34.6, 36.6)));
-        const sc = lerp(1, 1.08, eio(seg(t, 25, 34)));
+        const offE = 420 * (1 - eo(seg(t, 24, 26.2)));
+        const sc = lerp(1, 1.08, eio(seg(t, 25, DUR)));
         set("evening", { transform: `translate(${(SP.x - SP.x * sc).toFixed(1)}px,${(SP.y - SP.y * sc + offE).toFixed(1)}px) scale(${sc.toFixed(4)})` });
         set("eFar", { transform: `translateY(${(-offE * 0.5).toFixed(1)}px)` });
         const n = eio(seg(t, 29.4, 32.4));
@@ -480,8 +512,7 @@ export function Story() {
         ["chCrowd", win(t, 16.6, 17.1, 20.2, 20.6)],
         ["chProof", win(t, 20.8, 21.3, 23.4, 23.8)],
         ["chSunset", win(t, 26, 26.5, 29.9, 30.4)],
-        ["chNight", win(t, 30.8, 31.3, 34.2, 34.6)],
-        ["chEnd", eo(seg(t, 36, 36.8))],
+        ["chNight", eo(seg(t, 30.8, 31.3))],
       ];
       for (const [k, v] of chapters) {
         set(k, { opacity: v.toFixed(3), transform: `translateY(${((1 - v) * 24).toFixed(1)}px)`, visibility: v > 0.01 ? "visible" : "hidden" });
@@ -489,53 +520,50 @@ export function Story() {
       op("cue", 1 - seg(t, 0.3, 1.2));
     };
 
-    // Wheel and trackpad scrolling is smoothed by Lenis. Touch keeps the phone's own scrolling, so the loop below
-    // eases toward it instead.
-    const lenis = reduce ? null : new Lenis({ autoRaf: false, lerp: 0.14 });
-    let touch = false;
-    const onTouch = () => (touch = true);
-    const onWheel = () => (touch = false);
-    window.addEventListener("touchstart", onTouch, { passive: true });
-    window.addEventListener("wheel", onWheel, { passive: true });
-
-    // The track's scroll length, measured on resize rather than read from layout on every frame.
-    let span = 1;
-    const measureTrack = () => {
-      if (track.current) span = Math.max(1, track.current.offsetHeight - window.innerHeight);
-    };
-    measureTrack();
-    window.addEventListener("resize", measureTrack);
-
+    // Schedule frames only while the scene moves, then stop until the next scroll or resize.
     let raf = 0;
-    let cur = -1;
-    let shown = -1;
-    let last = performance.now();
-    const frame = (now: number) => {
-      lenis?.raf(now);
+    let current = 0;
+    let target = 0;
+    const frame = () => {
+      raf = 0;
+      // Keep the dive through the glass visible even on a fast wheel flick.
+      const step = (target - current) * 0.2;
+      current += Math.max(-0.014, Math.min(0.014, step));
+      if (Math.abs(target - current) < 0.0002) current = target;
+      render(current * DUR);
+      if (current !== target) raf = requestAnimationFrame(frame);
+    };
+    const update = () => {
       const tr = track.current;
-      if (tr) {
-        const target = clamp01(-tr.getBoundingClientRect().top / span);
-        const dt = Math.min(0.1, (now - last) / 1000);
-        cur = cur < 0 || reduce || (lenis && !touch) ? target : cur + (target - cur) * (1 - Math.exp(-dt * 7));
-        if (Math.abs(cur - shown) > 0.00002) {
-          shown = cur;
-          render(cur * DUR);
-        }
-      }
-      last = now;
-      raf = requestAnimationFrame(frame);
+      if (!tr) return;
+      const span = Math.max(1, tr.offsetHeight - (stage.current?.clientHeight ?? window.innerHeight));
+      const top = tr.getBoundingClientRect().top;
+      target = motion.matches ? 0 : clamp01(-top / span);
+      if (current === target && !raf) return;
+      if (motion.matches || top < -span || (top >= 0 && current === 1)) current = target;
+      if (!raf && current !== target) raf = requestAnimationFrame(frame);
+      else if (current === target) render(current * DUR);
     };
-    raf = requestAnimationFrame(frame);
+    const resize = () => {
+      measure();
+      update();
+      render(current * DUR);
+    };
+    redraw.current = () => render(current * DUR);
+    resize();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", resize);
+    motion.addEventListener("change", resize);
     return () => {
+      redraw.current = null;
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("resize", measureTrack);
-      window.removeEventListener("touchstart", onTouch);
-      window.removeEventListener("wheel", onWheel);
-      lenis?.destroy();
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", resize);
+      motion.removeEventListener("change", resize);
     };
-    // Textures arriving replace images in place; the loop keeps running.
   }, [crowd]);
+
+  useEffect(() => { redraw.current?.(); }, [tex]);
 
   const img = (src: string | undefined, style: CSSProperties, k?: string) =>
     src ? <img ref={k ? reg(k) : undefined} src={src} alt="" draggable={false} className="story-tex" style={style} /> : null;
@@ -543,8 +571,8 @@ export function Story() {
   return (
     <div className="story landing">
       <StoryNav cta={primary} />
-      <PullUpFooter surface="bg-[#eef3fa]">
-        <div ref={track} className="story-track" style={{ height: `calc(${DUR * BEAT_VH}vh + 100svh)` }}>
+      <main>
+        <div ref={track} className="story-track" style={{ height: `calc(${DUR * BEAT_VH}svh + 100svh)` }}>
           <div ref={stage} className="story-stage">
             {/* ---------------- the world ---------------- */}
             <div ref={reg("world")} className="story-world" aria-hidden>
@@ -615,7 +643,7 @@ export function Story() {
                   <span>
                     <b>q4-update.pdf</b>
                     <span ref={reg("lateSealed")} className="story-late-note" style={{ opacity: 0 }}>
-                      sealed to them
+                      access expired
                     </span>
                   </span>
                 </div>
@@ -703,17 +731,18 @@ export function Story() {
               </div>
             ))}
 
-            <section ref={reg("chHero")} className="story-ch story-ch-center">
+            <section ref={reg("chHero")} className="story-ch story-ch-center story-opening">
+              <WinnerBadge />
               <h1 className="display story-h1">
-                Share any file by name.
+                Share files by name.
                 <br />
-                <span className="text-[#0d1b33]">Nobody learns who.</span>
+                <span className="text-[#0d1b33]">Set an end date.</span>
               </h1>
               <p className="story-lede">
-                Haven encrypts files on your device and shares them with any ENS name. Each person gets a private ticket, and their access ends on the date you pick.
+                Haven encrypts files on your device. You share with an ENS name, and a fresh address holds the onchain permission.
               </p>
               <div className="story-actions">
-                <Link href={primary.href} className="btn-clay fx inline-flex items-center gap-3 rounded-full py-2 pl-7 pr-2 text-[17px] font-semibold">
+                <Link href={primary.href} prefetch={false} className="btn-clay fx inline-flex items-center gap-3 rounded-full py-2 pl-7 pr-2 text-[17px] font-semibold">
                   <FxLabel>
                     {primary.label}
                     <span className="flex size-10 items-center justify-center rounded-full bg-[#1f4fd1] text-white [.fx-hover_&]:bg-white [.fx-hover_&]:text-[#1f4fd1]">
@@ -728,22 +757,22 @@ export function Story() {
             </section>
 
             <section ref={reg("chCity")} className="story-ch story-ch-bottom">
-              <p className="story-kicker">01 · The city</p>
-              <h2 className="display story-h2 text-white">Down here, every window is see-through.</h2>
-              <p className="story-body text-white/80">Cloud drives read every file. Onchain access lists name everyone you let in.</p>
+              <p className="story-kicker">01 · Onchain permissions</p>
+              <h2 className="display story-h2 text-white">Access is recorded on Ethereum.</h2>
+              <p className="story-body text-white/80">Each Haven folder has an onchain registry. Its permission changes and the addresses granted access are public.</p>
             </section>
 
             <section ref={reg("chWindow")} className="story-ch story-ch-bottom">
-              <p className="story-kicker">02 · Haven</p>
-              <h2 className="display story-h2 text-white">Haven is the one window you can’t see into.</h2>
-              <p className="story-body text-white/80">A folder in your drive, or an unlinked room that can’t be traced back to you.</p>
+              <p className="story-kicker">02 · Private rooms</p>
+              <h2 className="display story-h2 text-white">Create a separate data room.</h2>
+              <p className="story-body text-white/80">Each room has its own key and a random name under rooms.haven.eth. Its files are encrypted before upload.</p>
             </section>
 
             <section ref={reg("chSeal")} className="story-ch story-ch-split">
               <div>
                 <p className="story-kicker story-kicker-ink">03 · Sealed</p>
                 <h2 className="display story-h2">Sealed on your device.</h2>
-                <p className="story-body">Encrypted in your browser before it goes anywhere, and padded so even its size gives nothing away.</p>
+                <p className="story-body">Your browser encrypts each file and its name. Padding puts all three files in the same size range.</p>
               </div>
               <div className="story-seal">
                 <p className="story-seal-head">
@@ -789,9 +818,9 @@ export function Story() {
             <section ref={reg("chTicket")} className="story-ch story-ch-split">
               <div>
                 <p className="story-kicker story-kicker-ink">04 · The ticket</p>
-                <h2 className="display story-h2">Their name never touches the chain.</h2>
+                <h2 className="display story-h2">One share, one address.</h2>
                 <p className="story-body">
-                  vc.eth gets a fresh address made just for this share, here in your browser a moment ago. Only that stub goes onchain. The name stays with you.
+                  You invite vc.eth for seven days. The contract gives the address on the stub a viewer role with an expiry date.
                 </p>
               </div>
               <div ref={reg("ticketObj")} className="story-claim" style={{ opacity: 0 }}>
@@ -805,10 +834,10 @@ export function Story() {
                       <span ref={reg("tName")}>vc.eth</span>
                       <span ref={reg("tCaret")} className="story-claim-caret" style={{ opacity: 0 }} />
                     </p>
-                    <p className="story-claim-foot">Viewer · until 30 Nov</p>
+                    <p className="story-claim-foot">Viewer · 7 days</p>
                   </div>
                   <p ref={reg("noteKept")} className="story-claim-note" style={{ opacity: 0 }}>
-                    Stays with you and vc.eth
+                    Your invitation
                   </p>
                 </div>
                 <div ref={reg("ticketStub")} className="story-claim-half story-claim-half-stub">
@@ -827,21 +856,21 @@ export function Story() {
             </section>
 
             <section ref={reg("chCrowd")} className="story-ch story-ch-top">
-              <p className="story-kicker">05 · The crowd</p>
+              <p className="story-kicker">05 · Private lookups</p>
               <h2 className="display story-h2 text-white">
-                The best place to hide <span className="text-[#0d1b33]">is a crowd.</span>
+                Keep lookups <span className="text-[#0d1b33]">separate.</span>
               </h2>
-              <p className="story-body text-[#0d1b33]/80">Every lookup goes through Anon-RPC relays, on its own route, so nobody can join your shares together.</p>
+              <p className="story-body text-[#0d1b33]/80">When enabled, Anon-RPC isolates lookups by room and address. Your receipts flag direct connections.</p>
             </section>
 
             <section ref={reg("chProof")} className="story-ch story-ch-split">
               <div>
                 <p className="story-kicker">06 · Zero-knowledge proof</p>
                 <h2 className="display story-h2 text-white">
-                  Proof it’s an editor. <span className="text-[#0d1b33]">Not which one.</span>
+                  An editor can <span className="text-[#0d1b33]">upload anonymously.</span>
                 </h2>
                 <p className="story-body text-[#0d1b33]/80">
-                  Editors add files with a <strong className="font-semibold text-[#0d1b33]">zero-knowledge proof</strong>. It shows the writer is one of the folder’s editors, and nothing else. Haven checks it once, and nobody learns which editor wrote.
+                  Once two writers join, a proof can verify that an upload came from a member of the group without identifying the writer.
                 </p>
               </div>
               <div className="story-proof">
@@ -858,7 +887,7 @@ export function Story() {
                       </span>
                       {i === WRITER && (
                         <span ref={reg("pWrite")} className="story-proof-write" style={{ opacity: 0 }}>
-                          adds q4-update.pdf
+                          adds forecast.pdf
                         </span>
                       )}
                       <span ref={reg(`pDot${i}`)} className="story-proof-dot" style={{ opacity: 0 }} />
@@ -870,7 +899,7 @@ export function Story() {
                   </span>
                 </div>
                 <p ref={reg("pResult")} className="story-proof-result" style={{ opacity: 0 }}>
-                  <span className="story-proof-file">q4-update.pdf</span>
+                  <span className="story-proof-file">forecast.pdf</span>
                   <span>added by one of {EDITORS.length} editors</span>
                   <span className="story-proof-ok">
                     <Check size={14} strokeWidth={3} /> zero-knowledge proof checked
@@ -881,7 +910,7 @@ export function Story() {
                     proves <b>one of {EDITORS.length} editors wrote this</b>
                   </span>
                   <span>
-                    reveals <b>nothing else</b>
+                    hides <b>which editor</b>
                   </span>
                 </p>
               </div>
@@ -890,7 +919,7 @@ export function Story() {
             <section ref={reg("chSunset")} className="story-ch story-ch-top">
               <p className="story-kicker">07 · Time runs out</p>
               <h2 className="display story-h2 text-white">Access ends at sunset. New files stay sealed.</h2>
-              <p className="story-body text-white/85">No transaction. Files added after the end use keys vc.eth never gets. What they already opened, they keep.</p>
+              <p className="story-body text-white/85">The viewer role expires automatically. Earlier files remain readable, but vc.eth lacks the keys for later uploads.</p>
               <p className="story-clock">
                 <span ref={reg("clockLabel")}>Access ends in</span>
                 <span ref={reg("clock")} className="story-clock-time">
@@ -901,40 +930,16 @@ export function Story() {
 
             <section ref={reg("chNight")} className="story-ch story-ch-top">
               <p className="story-kicker">08 · From outside</p>
-              <h2 className="display story-h2 text-white">Every Haven window looks the same.</h2>
-              <p className="story-body text-white/80">Lit windows give everything away. Haven’s show a random address, a padded size and an end date. No names, no files.</p>
-            </section>
-
-            <section ref={reg("chEnd")} className="story-ch story-ch-center">
-              <HavenLogo tone="light" size={56} />
-              <h2 className="display story-h1">
-                Your files. Their names.
-                <br />
-                <span className="text-[#0d1b33]">Nobody else.</span>
-              </h2>
-              <div className="story-actions">
-                <Link href={primary.href} className="btn-clay fx inline-flex items-center gap-3 rounded-full py-2 pl-7 pr-2 text-[17px] font-semibold">
-                  <FxLabel>
-                    {primary.label}
-                    <span className="flex size-10 items-center justify-center rounded-full bg-[#1f4fd1] text-white [.fx-hover_&]:bg-white [.fx-hover_&]:text-[#1f4fd1]">
-                      <ArrowRight size={18} />
-                    </span>
-                  </FxLabel>
-                </Link>
-                <Link href="#privacy" className="btn-action fx inline-flex items-center rounded-full px-6 py-3.5 text-[17px] font-semibold">
-                  <FxLabel>What stays private</FxLabel>
-                </Link>
-              </div>
+              <h2 className="display story-h2 text-white">What can you see from outside?</h2>
+              <p className="story-body text-white/80">Addresses, permission changes, timestamps and padded sizes are public. File names and contents stay encrypted.</p>
             </section>
           </div>
         </div>
-        {/* After the story: the essentials, compact, on the same page. */}
-        <main className="story-info">
-          <Privacy />
-          <Networks />
-          <Faq />
-        </main>
-      </PullUpFooter>
+        <Privacy />
+        <Networks />
+        <Faq />
+      </main>
+      <SiteFooter />
     </div>
   );
 }
@@ -954,7 +959,7 @@ function StoryNav({ cta }: { cta: { href: string; label: string } }) {
         data-floating={floating}
         className={`nav-bar pointer-events-auto mx-auto flex items-center justify-between gap-4 rounded-full px-4 py-2.5 sm:px-5 ${floating ? "max-w-5xl" : "max-w-[calc(100%-1rem)]"}`}
       >
-        <Link href="/" aria-label="Haven home">
+        <Link href="/" aria-label="Haven home" className="flex shrink-0 items-center self-center leading-none">
           <HavenLogo tone={floating ? "dark" : "light"} size={32} />
         </Link>
         <nav aria-label="Pages" className="hidden md:block">
@@ -977,7 +982,7 @@ function StoryNav({ cta }: { cta: { href: string; label: string } }) {
             ))}
           </ul>
         </nav>
-        <Link href={cta.href} className={`fx rounded-full px-5 py-2.5 text-[15px] font-semibold ${floating ? "btn-action" : "btn-clay"}`}>
+        <Link href={cta.href} prefetch={false} className={`fx whitespace-nowrap rounded-full px-4 py-2.5 text-[15px] sm:px-5 font-semibold ${floating ? "btn-action" : "btn-clay"}`}>
           <FxLabel>{cta.label}</FxLabel>
         </Link>
       </header>

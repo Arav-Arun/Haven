@@ -403,22 +403,91 @@ contract DriveRegistryTest is DriveFixture {
         assertEq(current, address(impl));
     }
 
-    /// Worst case: a proxy of our implementation set up through the stock `initialize` with every role, upgrade
-    /// included. The strip in _getRoles must make the upgrade role inert; drive roles without an end date fail closed.
-    function test_upgradeRoleInStorageIsInert() public {
-        address attacker = makeAddr("attacker");
-        vm.prank(attacker);
-        DriveRegistry r = DriveRegistry(
-            factory.deployProxy(
-                address(impl), 1, abi.encodeCall(UserRegistry.initialize, (attacker, EACBaseRolesLib.ALL_ROLES))
-            )
-        );
-        assertFalse(r.hasRootRoles(RegistryRolesLib.ROLE_UPGRADE, attacker));
-        assertEq(r.roles(0, attacker) & UPGRADE, 0);
-        assertFalse(r.hasRootRoles(READ, attacker), "drive roles without an end date must fail closed");
-        vm.prank(attacker);
-        vm.expectPartialRevert(IEnhancedAccessControl.EACCannotGrantRoles.selector);
-        r.grantRootRoles(RegistryRolesLib.ROLE_UPGRADE, makeAddr("friend"));
+    function test_rejectsStockInitializer() public {
+        bytes memory init = abi.encodeCall(UserRegistry.initialize, (X, EACBaseRolesLib.ALL_ROLES));
+        vm.expectRevert(InvalidOwner.selector);
+        factory.deployProxy(address(impl), 111, init);
+    }
+
+    function test_batchGrantAndRevokePreserveHistory() public {
+        DriveRegistry.DriveGrant[] memory grants = new DriveRegistry.DriveGrant[](2);
+        grants[0] = DriveRegistry.DriveGrant(S1, EDITOR, T0 + 60);
+        grants[1] = DriveRegistry.DriveGrant(S2, VIEWER, T0 + 120);
+        vm.prank(K);
+        reg.grantAccessBatch(grants, new address[](0));
+        assertEq(_readCount(reg), 3);
+        assertTrue(reg.wasAllowed(S1, WRITE, T0));
+        assertFalse(reg.wasAllowed(S2, WRITE, T0));
+        vm.warp(T0 + 60);
+        address[] memory accounts = new address[](2);
+        accounts[0] = S1;
+        accounts[1] = S2;
+        vm.prank(K);
+        reg.revokeAccessBatch(accounts);
+        assertEq(_readCount(reg), 1);
+        assertTrue(reg.wasAllowed(S2, READ, T0 + 59));
+        assertFalse(reg.wasAllowed(S2, READ, T0 + 60));
+        assertEq(reg.historyOf(S1)[0].endedAt, T0 + 60);
+    }
+
+    function test_batchGrantChecksEveryEntryAndRollsBack() public {
+        _grant(K, MANAGER, M, T0 + 60);
+        DriveRegistry.DriveGrant[] memory grants = new DriveRegistry.DriveGrant[](2);
+        grants[0] = DriveRegistry.DriveGrant(S1, EDITOR, T0 + 30);
+        grants[1] = DriveRegistry.DriveGrant(S2, VIEWER, T0 + 61);
+        vm.prank(M);
+        vm.expectPartialRevert(DriveRegistry.GrantOutlivesGrantor.selector);
+        reg.grantAccessBatch(grants, new address[](0));
+        assertEq(reg.historyLength(S1), 0);
+        assertEq(_readCount(reg), 2);
+        vm.prank(X);
+        vm.expectRevert();
+        reg.grantAccessBatch(grants, new address[](0));
+    }
+
+    function test_batchRevokeCannotBypassOwnerProtection() public {
+        _grant(K, MANAGER, M, NO_END);
+        _grant(K, EDITOR, S1, NO_END);
+        address[] memory accounts = new address[](2);
+        accounts[0] = S1;
+        accounts[1] = K;
+        vm.prank(M);
+        vm.expectRevert(DriveRegistry.OwnerAccessIsFixed.selector);
+        reg.revokeAccessBatch(accounts);
+        assertTrue(reg.hasRootRoles(EDITOR, S1));
+        assertTrue(reg.hasRootRoles(MANAGER, K));
+    }
+
+    function test_batchAtCapacityReclaimsOnlyExpiredSlots() public {
+        _grant(K, VIEWER, S1, T0 + 10);
+        _grant(K, VIEWER, S2, T0 + 20);
+        for (uint160 i = 1; i <= 12; ++i) {
+            _grant(K, VIEWER, address(i), NO_END);
+        }
+        assertEq(_readCount(reg), 15);
+        vm.warp(T0 + 10);
+        address[] memory candidates = new address[](3);
+        candidates[0] = S1;
+        candidates[1] = S2;
+        candidates[2] = K;
+        DriveRegistry.DriveGrant[] memory grants = new DriveRegistry.DriveGrant[](1);
+        grants[0] = DriveRegistry.DriveGrant(X, EDITOR, NO_END);
+        vm.prank(K);
+        reg.grantAccessBatch(grants, candidates);
+        assertEq(_readCount(reg), 15);
+        assertTrue(reg.hasRootRoles(EDITOR, X));
+        assertTrue(reg.hasRootRoles(READ, S2));
+        assertTrue(reg.hasRootRoles(MANAGER, K));
+        assertEq(reg.historyOf(S1)[0].endedAt, T0 + 10);
+    }
+
+    function test_batchSizeLimits() public {
+        for (uint256 size; size <= 15; size += 15) {
+            vm.expectPartialRevert(DriveRegistry.InvalidBatchSize.selector);
+            reg.grantAccessBatch(new DriveRegistry.DriveGrant[](size), new address[](0));
+            vm.expectPartialRevert(DriveRegistry.InvalidBatchSize.selector);
+            reg.revokeAccessBatch(new address[](size));
+        }
     }
 
     /// A stock UserRegistry can't be upgraded into a DriveRegistry (control: it can be upgraded to stock).

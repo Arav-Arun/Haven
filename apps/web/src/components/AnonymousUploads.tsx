@@ -88,6 +88,7 @@ export function ProofDialog({ file, onClose }: { file: FileEntry; onClose: () =>
     <Dialog open onClose={onClose} title="Zero-knowledge proof">
       {proof.loading && !p && <Skeleton rows={3} />}
       <ErrorNote error={proof.error} />
+      {!proof.loading && !proof.error && !p && <p className="text-sm text-muted">This upload was signed by its writer.</p>}
       {p && (
         <div className="flex flex-col gap-3 text-sm">
           <p>

@@ -31,30 +31,45 @@ export function attachDoorbellProxy(server: Pick<Server, "on">, beeUrl: string, 
       method: "GET",
       headers: forward,
     });
+    // Include pending handshakes in the cap. Both ends can emit error and close.
+    open++;
+    let closed = false;
+    let peer: Duplex | undefined;
+    const finish = (status?: number) => {
+      if (closed) return;
+      closed = true;
+      open--;
+      clearTimeout(deadline);
+      upstream.destroy();
+      peer?.destroy();
+      if (status && !socket.destroyed && !peer) {
+        socket.end(`HTTP/1.1 ${status} Bad Gateway\r\nconnection: close\r\n\r\n`);
+      } else {
+        socket.destroy();
+      }
+    };
+    const deadline = setTimeout(() => finish(504), 10_000);
+    socket.once("close", () => finish());
+    socket.on("error", () => finish());
     upstream.on("upgrade", (res, bee, beeHead) => {
-      open++;
+      if (closed) return bee.destroy();
+      clearTimeout(deadline);
+      peer = bee;
+      bee.once("close", () => finish());
+      bee.on("error", () => finish());
       const lines = [`HTTP/1.1 101 Switching Protocols`];
       for (const [k, v] of Object.entries(res.headers)) if (typeof v === "string") lines.push(`${k}: ${v}`);
       socket.write(`${lines.join("\r\n")}\r\n\r\n`);
       if (beeHead.length) socket.write(beeHead);
       if (head.length) bee.write(head);
-      const done = () => {
-        open = Math.max(0, open - 1);
-        bee.destroy();
-        socket.destroy();
-      };
-      bee.once("close", done);
-      socket.once("close", done);
-      bee.on("error", done);
-      socket.on("error", done);
       bee.pipe(socket);
       socket.pipe(bee);
     });
     upstream.on("response", (res) => {
-      socket.end(`HTTP/1.1 ${res.statusCode ?? 502} Bad Gateway\r\nconnection: close\r\n\r\n`);
-      res.resume();
+      res.destroy();
+      finish(502);
     });
-    upstream.on("error", () => socket.end("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n"));
+    upstream.on("error", () => finish(502));
     upstream.end();
   });
   return { open: () => open };

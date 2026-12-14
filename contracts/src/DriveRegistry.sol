@@ -32,7 +32,7 @@ import {InvalidOwner} from "@ensv2/CommonErrors.sol";
 ///   4. Expired access never comes back: re-granting an expired account first clears its stale roles.
 ///   5. History is recorded in `_grantRoles` / `_revokeRoles`. ENSv2's `_onRolesGranted` / `_onRolesRevoked` hooks
 ///      are not `virtual` in `PermissionedRegistry`, and they also skip the initializer and registration grants.
-///      Every grant and revoke goes through `_grantRoles` / `_revokeRoles` (docs/checks-a.md, check 2c).
+///      Every grant and revoke goes through `_grantRoles` / `_revokeRoles`.
 ///   6. Frozen: `_getRoles` strips `ROLE_UPGRADE` and its admin bit from every account, `upgradeToAndCall` always
 ///      reverts, and `canUpgradeFrom` returns false, so no proxy can be upgraded into this implementation either.
 contract DriveRegistry is UserRegistry {
@@ -105,9 +105,23 @@ contract DriveRegistry is UserRegistry {
     // Storage (this contract is never upgraded, so plain storage is fine)
     ////////////////////////////////////////////////////////////////////////
 
+    // New deployments only. One slot per account for both the expiry and the history cursor.
+    struct AccessState {
+        uint64 until;
+        uint192 count;
+    }
+
+    struct DriveGrant {
+        address account;
+        uint256 roles;
+        uint64 until;
+    }
+
+    // ENSv2 allows 15 holders per role. The owner already holds every drive role.
+    uint256 public constant MAX_BATCH = 14;
+
     address private _driveOwner;
-    mapping(address account => uint64 until) private _until;
-    mapping(address account => uint256 total) private _intervalCount;
+    mapping(address account => AccessState) private _access;
     mapping(address account => Interval[MAX_INTERVALS] ring) private _intervals;
 
     ////////////////////////////////////////////////////////////////////////
@@ -128,6 +142,7 @@ contract DriveRegistry is UserRegistry {
     error NotExpired(address account);
     error UpgradesDisabled();
     error LengthMismatch();
+    error InvalidBatchSize(uint256 size);
 
     ////////////////////////////////////////////////////////////////////////
     // Initialization
@@ -143,7 +158,7 @@ contract DriveRegistry is UserRegistry {
         if (driveKey == address(0)) revert InvalidOwner();
         emit RegistryCreated();
         _driveOwner = driveKey;
-        _until[driveKey] = NO_END;
+        _access[driveKey].until = NO_END;
         if (mainWallet == address(0)) {
             _grantRoles(ROOT_RESOURCE, EVERYDAY_ROLES | DANGEROUS_ROLES, driveKey, false);
         } else {
@@ -160,7 +175,7 @@ contract DriveRegistry is UserRegistry {
     ///         all of the account's drive roles, so this also renews or shortens existing access.
     /// @dev Same caller check as `grantRoles`: the caller needs the admin bit of every drive role the account will
     ///      hold afterwards, since all of them get the new end date.
-    function grantRolesUntil(uint256 roleBitmap, address account, uint64 until) external returns (bool) {
+    function grantRolesUntil(uint256 roleBitmap, address account, uint64 until) public returns (bool) {
         if (roleBitmap == 0 || roleBitmap & ~ALL_DRIVE_ROLES != 0) revert InvalidDriveRoles(roleBitmap);
         if (until <= block.timestamp) revert InvalidUntil(until);
         if (account == _driveOwner) revert OwnerAccessIsFixed();
@@ -175,8 +190,8 @@ contract DriveRegistry is UserRegistry {
         }
         _checkCanGrantRoles(ROOT_RESOURCE, roleBitmap | current, msg.sender);
 
-        uint64 previousUntil = _until[account];
-        _until[account] = until;
+        uint64 previousUntil = _access[account].until;
+        _access[account].until = until;
         bool rolesChanged = _grantRoles(ROOT_RESOURCE, roleBitmap, account, true);
         if (!rolesChanged && until != previousUntil) {
             _onDriveChange(account, current, current); // same roles, new end date
@@ -184,12 +199,40 @@ contract DriveRegistry is UserRegistry {
         return rolesChanged || until != previousUntil;
     }
 
+    /// @notice Apply a team grant atomically. Calls are internal to preserve the original caller,
+    ///         including all expiry, admin, history and owner checks on each grant.
+    /// @param expiredCandidates Optional slot cleanup. Chain time decides, so even a stale roster
+    ///        cannot remove an active or renewed grant. Sweeps roll back if any grant fails.
+    function grantAccessBatch(DriveGrant[] calldata grants, address[] calldata expiredCandidates) external {
+        if (grants.length == 0 || grants.length > MAX_BATCH) revert InvalidBatchSize(grants.length);
+        if (expiredCandidates.length > MAX_BATCH) revert InvalidBatchSize(expiredCandidates.length);
+        for (uint256 i; i < expiredCandidates.length; ++i) {
+            _sweepExpired(expiredCandidates[i]);
+        }
+        for (uint256 i; i < grants.length; ++i) {
+            DriveGrant calldata g = grants[i];
+            grantRolesUntil(g.roles, g.account, g.until);
+        }
+    }
+
+    /// @notice Remove all drive roles from a team in one transaction. Never touches ENS management roles.
+    function revokeAccessBatch(address[] calldata accounts) external {
+        if (accounts.length == 0 || accounts.length > MAX_BATCH) revert InvalidBatchSize(accounts.length);
+        for (uint256 i; i < accounts.length; ++i) {
+            revokeRootRoles(ALL_DRIVE_ROLES, accounts[i]);
+        }
+    }
+
     /// @notice Anyone may revoke an expired grant, which frees its holder slot (ENSv2 allows 15 per role).
     ///         The history stays.
     function sweep(address account) external {
+        if (!_sweepExpired(account)) revert NotExpired(account);
+    }
+
+    function _sweepExpired(address account) private returns (bool) {
         uint256 stale = _rawDriveRoles(account);
-        if (stale == 0 || !_isExpired(account)) revert NotExpired(account);
-        _revokeRoles(ROOT_RESOURCE, stale, account, true);
+        if (stale == 0 || !_isExpired(account)) return false;
+        return _revokeRoles(ROOT_RESOURCE, stale, account, true);
     }
 
     /// @inheritdoc IEnhancedAccessControl
@@ -229,8 +272,8 @@ contract DriveRegistry is UserRegistry {
     function accessOf(address account) external view returns (uint256 roles, uint64 from, uint64 until, Via via) {
         roles = _getRoles(ROOT_RESOURCE, account) & ALL_DRIVE_ROLES;
         if (roles == 0) return (0, 0, 0, Via.None);
-        from = _intervals[account][(_intervalCount[account] - 1) % MAX_INTERVALS].from;
-        until = _until[account];
+        from = _intervals[account][(_access[account].count - 1) % MAX_INTERVALS].from;
+        until = _access[account].until;
         via = account == _driveOwner ? Via.Owner : Via.Direct;
     }
 
@@ -239,7 +282,7 @@ contract DriveRegistry is UserRegistry {
     function wasAllowed(address account, uint256 roleBitmap, uint64 t) public view returns (bool) {
         if (roleBitmap == 0 || roleBitmap & ~ALL_DRIVE_ROLES != 0) revert InvalidDriveRoles(roleBitmap);
         uint32 wanted = _pack(roleBitmap);
-        uint256 n = _intervalCount[account];
+        uint256 n = _access[account].count;
         uint256 oldest = n > MAX_INTERVALS ? n - MAX_INTERVALS : 0;
         // Intervals of one account never overlap, so the first one (newest first) that covers t decides.
         for (uint256 i = n; i > oldest; --i) {
@@ -265,7 +308,7 @@ contract DriveRegistry is UserRegistry {
 
     /// @notice The retained intervals of `account`, oldest first.
     function historyOf(address account) external view returns (IntervalView[] memory intervals) {
-        uint256 n = _intervalCount[account];
+        uint256 n = _access[account].count;
         uint256 kept = n > MAX_INTERVALS ? MAX_INTERVALS : n;
         intervals = new IntervalView[](kept);
         for (uint256 i; i < kept; ++i) {
@@ -276,7 +319,7 @@ contract DriveRegistry is UserRegistry {
 
     /// @notice Total intervals ever recorded for `account` (including any overwritten ones).
     function historyLength(address account) external view returns (uint256) {
-        return _intervalCount[account];
+        return _access[account].count;
     }
 
     ////////////////////////////////////////////////////////////////////////
@@ -311,6 +354,9 @@ contract DriveRegistry is UserRegistry {
         override
         returns (bool changed)
     {
+        // UserRegistry.initialize is inherited and non-virtual. Only initializeDrive sets an owner
+        // before the first grant, so a proxy cannot be initialized with an arbitrary ENS role mask.
+        if (_driveOwner == address(0) && _isInitializing()) revert InvalidOwner();
         if (resource != ROOT_RESOURCE) {
             if (roleBitmap & ALL_DRIVE_ROLES != 0) revert DriveRolesOnlyAtRoot();
             return super._grantRoles(resource, roleBitmap, account, executeCallbacks);
@@ -337,7 +383,7 @@ contract DriveRegistry is UserRegistry {
     ///      already past its end date).
     function _onDriveChange(address account, uint256 before, uint256 afterChange) private {
         uint64 nowTs = uint64(block.timestamp);
-        uint256 n = _intervalCount[account];
+        uint256 n = _access[account].count;
         if (before != 0 && n != 0) {
             Interval storage last = _intervals[account][(n - 1) % MAX_INTERVALS];
             if (last.endedAt == 0) {
@@ -346,10 +392,10 @@ contract DriveRegistry is UserRegistry {
                 emit AccessEnded(account, _unpack(last.roles), ended);
             }
         }
-        uint64 until = _until[account];
+        uint64 until = _access[account].until;
         if (afterChange != 0 && until > nowTs) {
             _intervals[account][n % MAX_INTERVALS] = Interval(nowTs, until, 0, _pack(afterChange));
-            _intervalCount[account] = n + 1;
+            ++_access[account].count;
             emit AccessGranted(account, afterChange, nowTs, until);
         }
     }
@@ -361,12 +407,12 @@ contract DriveRegistry is UserRegistry {
 
     /// @dev True once the end date is reached. An account with no end date recorded counts as expired (fails closed).
     function _isExpired(address account) private view returns (bool) {
-        return block.timestamp >= _until[account];
+        return block.timestamp >= _access[account].until;
     }
 
     /// @dev The end of `account`'s current access: its end date if it holds unexpired drive roles, else 0.
     function _endOf(address account) private view returns (uint64) {
-        return _getRoles(ROOT_RESOURCE, account) & ALL_DRIVE_ROLES == 0 ? 0 : _until[account];
+        return _getRoles(ROOT_RESOURCE, account) & ALL_DRIVE_ROLES == 0 ? 0 : _access[account].until;
     }
 
     /// @dev Drive bits (nybbles 10–12 and 42–44) into 24 bits: regular in 0–11, admin in 12–23.

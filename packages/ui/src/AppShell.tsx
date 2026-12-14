@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from "react";
 import { CloudBank } from "./Clouds";
-import { KineticMenu } from "./KineticMenu";
+import { ChevronDown } from "lucide-react";
 import { cx } from "./format";
 
 export interface NavItem {
@@ -38,11 +38,6 @@ export function Wordmark({ className }: { className?: string }) {
   );
 }
 
-/**
- * No bar and no sidebar: the logo in the top-left corner, the actions and the kinetic menu's "Menu" in the top-right,
- * the network badge (`status`, when there is one) pinned to the bottom-left corner, and bottom tabs on phones. `account`
- * is the signed-in name, shown in the menu.
- */
 export function AppShell({
   nav,
   Link,
@@ -61,57 +56,56 @@ export function AppShell({
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const primary = nav.filter((item) => item.primary);
+  const secondary = nav.filter((item) => !item.primary);
   return (
     <div className="relative isolate min-h-dvh">
       <CloudBank className="-z-10" />
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-card focus:px-3 focus:py-2">
         Skip to content
       </a>
-      <header className="relative z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
-        <Link href="/">
-          <Wordmark className="text-xl" />
-        </Link>
-        <div className="flex min-w-0 items-center gap-3 sm:gap-5">
-          {actions}
-          <KineticMenu
-            items={nav}
-            Link={Link}
-            footer={
-              (account || status || signOut) && (
-                <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-white bg-white/70 px-4 py-3 text-sm">
-                  <span className="min-w-0 flex-1">{account}</span>
-                  {status}
-                  {signOut}
-                </div>
-              )
-            }
-          />
+      <header className="relative z-30 border-b border-white/70 bg-card/65 backdrop-blur-md">
+        <div className="mx-auto flex min-h-16 max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 md:px-8">
+          <Link href="/"><Wordmark className="text-xl" /></Link>
+          <nav aria-label="Main" className="order-last flex w-full items-center gap-1 sm:order-none sm:w-auto">
+            {primary.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={item.active ? "page" : undefined}
+                className={cx("inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold", item.active ? "bg-action-soft text-action" : "text-muted hover:bg-card hover:text-ink")}
+              >
+                {item.icon}{item.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-2">
+            {actions}
+            <details className="relative group" onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            }}>
+              <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-full px-3 text-sm font-semibold hover:bg-card [&::-webkit-details-marker]:hidden">
+                Account <ChevronDown size={15} aria-hidden />
+              </summary>
+              <div className="absolute right-0 top-full mt-2 grid min-w-52 gap-1 rounded-2xl border border-line bg-card p-2 shadow-lg" onClick={(event) => {
+                if ((event.target as HTMLElement).closest("a")) event.currentTarget.closest("details")!.open = false;
+              }}>
+                {account && <div className="truncate px-3 py-2 text-sm text-muted">{account}</div>}
+                {secondary.map((item) => (
+                  <Link key={item.href} href={item.href} aria-current={item.active ? "page" : undefined} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-action-soft">
+                    {item.icon}{item.label}
+                  </Link>
+                ))}
+                {signOut && <div className="border-t border-line p-1">{signOut}</div>}
+              </div>
+            </details>
+          </div>
         </div>
       </header>
       {status && <div className="fixed bottom-5 left-5 z-20 hidden md:block">{status}</div>}
-      <main id="main" className="mx-auto w-full max-w-5xl px-4 pb-28 pt-6 md:px-8 md:pb-12">
+      <main id="main" className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 md:px-8 md:pt-9">
         {children}
       </main>
-
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-white/80 bg-white/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
-      >
-        {nav
-          .filter((n) => n.primary)
-          .slice(0, 5)
-          .map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              aria-current={n.active ? "page" : undefined}
-              className={cx("flex flex-col items-center gap-1 py-2 text-[11px] font-medium", n.active ? "text-action" : "text-muted")}
-            >
-              {n.icon}
-              {n.label}
-            </Link>
-          ))}
-      </nav>
     </div>
   );
 }

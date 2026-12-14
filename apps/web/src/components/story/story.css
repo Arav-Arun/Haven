@@ -13,6 +13,13 @@
   --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
 }
 
+.story-stage > section:first-of-type { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce), (max-height: 500px) {
+  .story .story-track { height: auto !important; }
+  .story .story-stage { position: relative; min-height: 540px; }
+  .story .story-cue { display: none; }
+}
+
 .story-track {
   position: relative;
 }
@@ -320,11 +327,13 @@
   pointer-events: auto;
 }
 .story-ch-center {
+  background: linear-gradient(to bottom, rgb(23 78 184 / .28), rgb(23 78 184 / .20) 42%, transparent 55%);
   align-items: center;
   justify-content: center;
   text-align: center;
 }
 .story-ch-bottom {
+  background: linear-gradient(transparent 48%, rgb(9 28 56 / 0.7));
   justify-content: flex-end;
 }
 .story-ch-top {
@@ -343,6 +352,69 @@
     align-items: center;
     column-gap: clamp(40px, 4vw, 72px);
   }
+}
+
+.story-opening {
+  padding-top: clamp(92px, 10svh, 120px);
+}
+.story-award {
+  --award-size: clamp(12px, min(1.1vw, 1.8svh), 15px);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .32em;
+  margin-bottom: clamp(20px, 3.2svh, 36px);
+  font-size: var(--award-size);
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: left;
+  border-radius: .85em;
+}
+.story-laurel {
+  width: 2.62em;
+  color: #ffdc83;
+  fill: currentColor;
+  filter: drop-shadow(0 1px 0 #b47925) drop-shadow(0 2px 4px rgb(57 38 12 / .18));
+}
+.story-laurel:last-child { transform: scaleX(-1); }
+.story-award-medal {
+  display: flex;
+  align-items: center;
+  gap: .85em;
+  padding: .68em 1.1em;
+  border-radius: inherit;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(165deg, #fff 12%, #fff6dc 74%, #fffaf1) padding-box,
+    linear-gradient(115deg, #bc7924, #fff4bd 18%, #dfa038 40%, #fff4bd 72%, #b57518) border-box;
+  box-shadow: inset 0 0 0 2px #fffdf3, 0 8px 20px -7px rgb(41 50 95 / .36);
+}
+.story-award-medal img { width: 3em; height: auto; }
+.story-award-medal strong {
+  display: block;
+  margin-bottom: .12em;
+  font-size: 1.22em;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  color: #142343;
+}
+.story-award-medal span span {
+  font-weight: 700;
+  color: #875313;
+}
+@media (max-width: 380px) {
+  .story-award { --award-size: 10.5px; }
+  .story-award-medal { padding-inline: .9em; gap: .6em; }
+}
+@media (max-height: 700px) {
+  .story-opening .story-h1 { font-size: clamp(36px, min(7.2vw, 11svh), 76px); }
+  .story-opening .story-actions, .story-opening .story-lede { margin-top: 16px; }
+  .story-opening .story-cue { bottom: 15px; }
+}
+@media (max-height: 590px) {
+  .story-opening { padding-block: 78px 12px; }
+  .story-opening .story-cue { display: none; }
+  .story-opening .story-lede { font-size: 15px; line-height: 1.35; }
 }
 
 .story-h1 {
@@ -397,6 +469,7 @@
   margin-top: 36px;
 }
 .story-cue {
+  white-space: nowrap;
   position: absolute;
   bottom: 28px;
   left: 50%;
@@ -893,4 +966,25 @@
 .story-street-far {
   top: 740px;
   background: linear-gradient(180deg, #c3d4f2, #dde7f8);
+}
+
+@media (max-width: 1023px) {
+  .story-ch-split { grid-template-columns: minmax(0, 560px); justify-content: center; }
+  .story-ch-split .story-h2 { font-size: clamp(32px, 5vw, 48px); }
+  .story-ch-split .story-body { margin-top: 12px; }
+  .story-seal-row { padding-block: 12px; gap: 8px; grid-template-columns: minmax(0, 1fr) auto 56px; }
+  .story-seal-name { font-size: 16px; min-width: 0; }
+  .story-seal-cipher { font-size: 12px; overflow: hidden; }
+  .story-seal-head { font-size: 13px; }
+  .story-seal-where { font-size: 10px; }
+  .story-claim { width: calc(100% - 12px); justify-self: start; }
+  .story-claim-main, .story-claim-stub { padding: 20px 14px; }
+  .story-claim-note { font-size: 10px; left: 5px; }
+  .story-claim-head { font-size: 10px; letter-spacing: .05em; }
+  .story-pin { display: none; }
+}
+@media (max-height: 650px) {
+  .story-ch-split { gap: 12px; padding-block: 76px 24px; }
+  .story-seal-row { padding-block: 6px; }
+  .story-seal-legend-note { display: none; }
 }

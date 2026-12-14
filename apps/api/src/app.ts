@@ -22,6 +22,7 @@ import {
   currentWriterGroup,
   isCommitment,
   listZkJoins,
+  missingLogHistory,
   normalizeRef,
   readZkUpload,
   registryHistory,
@@ -67,7 +68,7 @@ import {
   driveRegistryAbi,
   getHavenKey,
   creationBlock,
-  ensv2,
+  newDriveImplementation,
   ethNameExpiry,
   isLabelAvailable,
   MAX_UPLOAD_BYTES,
@@ -76,7 +77,7 @@ import {
   ROLE_DRIVE_WRITE,
   sendGlm,
   storeOnBee,
-  verifiableFactoryAbi,
+  registryVersion,
   verifyClaimRequest,
   verifyUpload,
   wasAllowed,
@@ -110,6 +111,7 @@ import {
   type Transport,
 } from "viem";
 import { normalize } from "viem/ens";
+import { registrationLogs, type RpcCall } from "./registration-logs";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
@@ -208,6 +210,7 @@ export const ARKIV_METHODS = new Set([
 ]);
 
 const DAY = 86_400;
+const RPC_TIMEOUT_MS = 12_000;
 const LIMITS = {
   claimsPerDay: 100,
   // Every drip costs the relayer DRIP_SEPOLIA_WEI and DRIP_ARKIV_WEI. Without a total, a script making fresh keys could
@@ -230,7 +233,7 @@ const LIMITS = {
   zkFilesPerFolderPerDay: 2000,
 };
 
-/** In-memory counters that reset on their own: the only state the API keeps. */
+/** In-memory counters that expire automatically. */
 class Counters {
   private readonly map = new Map<string, { n: number; resetAt: number }>();
   private nextPrune = 0;
@@ -322,13 +325,7 @@ export function createApi(env: ApiEnv) {
   /** True if `registry` is a Haven DriveRegistry proxy (made by ENS's VerifiableFactory from our implementation). */
   const isOurRegistry = async (registry: Address) => {
     try {
-      const impl = await sepoliaClient.readContract({
-        address: ensv2.VerifiableFactory,
-        abi: verifiableFactoryAbi,
-        functionName: "verifyContract",
-        args: [registry],
-      });
-      return isAddressEqual(impl, requireDeployed("driveRegistryImpl"));
+      return (await registryVersion(sepoliaClient, registry)) !== null;
     } catch {
       return false;
     }
@@ -487,7 +484,7 @@ export function createApi(env: ApiEnv) {
           const result = await queue.run(async () =>
             claimName(writer, {
               appRegistry,
-              implementation: requireDeployed("driveRegistryImpl"),
+              implementation: newDriveImplementation(),
               label,
               driveKey,
               mainWallet: r.mainWallet ? getAddress(r.mainWallet) : null,
@@ -539,7 +536,7 @@ export function createApi(env: ApiEnv) {
           const room = await queue.run(async () =>
             createRoom(writer, {
               roomsRegistry: requireDeployed("roomsRegistry"),
-              implementation: requireDeployed("driveRegistryImpl"),
+              implementation: newDriveImplementation(),
               roomKey,
               expiry: await ethNameExpiry(sepoliaClient, "haven"),
             }),
@@ -575,43 +572,61 @@ export function createApi(env: ApiEnv) {
     }
   });
 
-  app.post("/sepolia-rpc", async (c) => {
+  const rpcBodyLimit = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => fail(c, new DriveError("TOO_LARGE", "RPC request too large")) });
+
+  const registrations = registrationLogs();
+  app.post("/sepolia-rpc", rpcBodyLimit, async (c) => {
     try {
-      const body = (await c.req.json()) as { method?: string } | { method?: string }[];
+      const body = (await c.req.json()) as RpcCall | RpcCall[];
       const calls = Array.isArray(body) ? body : [body];
-      if (!counters.hit("sepolia", calls.length, LIMITS.sepoliaCallsPerMinute, 60)) throw new DriveError("RATE_LIMITED");
       if (calls.length === 0 || calls.length > 50 || calls.some((x) => !x?.method || !SEPOLIA_METHODS.has(x.method))) {
         throw new DriveError("NOT_AUTHORIZED", "method not allowed");
       }
+      if (!counters.hit("sepolia", calls.length, LIMITS.sepoliaCallsPerMinute, 60)) throw new DriveError("RATE_LIMITED");
       // Log searches go to providers without a tight block-range cap (SEPOLIA_LOGS_RPC_URL), everything else to ours.
-      const targets = calls.some((x) => x.method === "eth_getLogs") && env.SEPOLIA_LOGS_RPC_URL ? env.SEPOLIA_LOGS_RPC_URL.split(",") : [env.SEPOLIA_RPC_URL];
-      let reply: Response | null = null;
-      for (const target of targets.map((t) => t.trim()).filter(Boolean)) {
-        try {
-          const upstream = await fetch(target, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-          const text = await upstream.text();
-          reply = new Response(text, { status: upstream.status, headers: { "content-type": "application/json" } });
-          if (upstream.ok && !/rate limit|limit exceeded|usage limit|too many requests/i.test(text)) break;
-        } catch {
-          // unreachable: try the next one
+      const useLogs = calls.some((x) => x.method === "eth_getLogs") && calls.every((x) => x.method !== "eth_sendRawTransaction");
+      const targets = useLogs && env.SEPOLIA_LOGS_RPC_URL ? env.SEPOLIA_LOGS_RPC_URL.split(",") : [env.SEPOLIA_RPC_URL];
+      const forward = async (request: RpcCall | RpcCall[]) => {
+        let reply: { status: number; text: string } | undefined;
+        for (const target of targets.map((t) => t.trim()).filter(Boolean)) {
+          try {
+            const upstream = await fetch(target, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(request),
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+            });
+            const text = await upstream.text();
+            reply = { status: upstream.status, text };
+            if (upstream.ok && !/rate limit|limit exceeded|usage limit|too many requests/i.test(text) && !(useLogs && missingLogHistory(text))) break;
+          } catch {
+            // Unreachable provider. Try the next one.
+          }
         }
-      }
-      if (!reply) throw new DriveError("NETWORK", "no Sepolia provider answered");
-      return reply;
+        if (!reply) throw new DriveError("NETWORK", "no Sepolia provider answered");
+        return reply;
+      };
+      const reply = await registrations(body, forward);
+      return new Response(reply.text, { status: reply.status, headers: { "content-type": "application/json" } });
     } catch (e) {
       return fail(c, e);
     }
   });
 
-  app.post("/arkiv-rpc", async (c) => {
+  app.post("/arkiv-rpc", rpcBodyLimit, async (c) => {
     try {
-      if (!counters.hit("arkiv", 1, LIMITS.arkivCallsPerMinute, 60)) throw new DriveError("RATE_LIMITED");
       const body = (await c.req.json()) as { method?: string } | { method?: string }[];
       const calls = Array.isArray(body) ? body : [body];
       if (calls.length === 0 || calls.length > 50 || calls.some((x) => !x?.method || !ARKIV_METHODS.has(x.method))) {
         throw new DriveError("NOT_AUTHORIZED", "method not allowed");
       }
-      const ask = (url: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!counters.hit("arkiv", calls.length, LIMITS.arkivCallsPerMinute, 60)) throw new DriveError("RATE_LIMITED");
+      const ask = (url: string) => fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+      });
       let upstream = await ask(arkivUrl);
       // An exhausted access key answers 429 to everything; the fallback keeps the app readable until the key is renewed.
       if (upstream.status === 429 && env.ARKIV_FALLBACK_RPC_URL) upstream = await ask(env.ARKIV_FALLBACK_RPC_URL);
@@ -632,7 +647,10 @@ export function createApi(env: ApiEnv) {
     } catch {
       return fail(c, new DriveError("NETWORK", "the storage node didn't answer"));
     }
-    const headers = new Headers({ "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" });
+    const headers = new Headers({
+      "content-type": "application/octet-stream",
+      "cache-control": upstream.status === 200 ? "public, max-age=31536000, immutable" : "no-store",
+    });
     const length = upstream.headers.get("content-length");
     if (length) headers.set("content-length", length);
     return new Response(method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
@@ -652,6 +670,7 @@ export function createApi(env: ApiEnv) {
       storageReady();
       const body = new Uint8Array(await c.req.arrayBuffer());
       const auth = await verifyUpload(c.req.raw.headers, body);
+      if (!(await isOurRegistry(auth.folder))) throw new DriveError("NOT_AUTHORIZED", "not a Haven registry");
       const t = Number((await sepoliaClient.getBlock()).timestamp);
       if (!(await wasAllowed(sepoliaClient, auth.folder, auth.signer, ROLE_DRIVE_WRITE, t))) {
         throw new DriveError("NOT_AUTHORIZED", "the signer can't write to this folder now");

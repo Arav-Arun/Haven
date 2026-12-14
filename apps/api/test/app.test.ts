@@ -1,35 +1,125 @@
-import { doorbellTopic, MAX_UPLOAD_BYTES, mineGsocKey, sealDoorbell, sha256, signRing, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
-import { toHex } from "viem";
+import { doorbellTopic, haven, MAX_UPLOAD_BYTES, mineGsocKey, sealDoorbell, sha256, signRing, signUpload, uploadHeaders, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
+import { toHex, toEventSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { createApi, readEnv } from "../src/app";
+import { registrationLogs, type RpcCall } from "../src/registration-logs";
 
 // Requests that are refused before any network call. Nothing here reaches Sepolia, Arkiv or Bee
 // (the URLs point at a closed local port).
 const relayerKey = generatePrivateKey();
-const api = createApi(
-  readEnv({
-    SEPOLIA_RPC_URL: "http://127.0.0.1:9",
-    RELAYER_PRIVATE_KEY: relayerKey,
-    ARKIV_RPC_URL: "http://127.0.0.1:9",
-    ARKIV_ACCESS_KEY: "test-only",
-    BEE_URL: "http://127.0.0.1:9",
-    POSTAGE_BATCH_ID: "00".repeat(32),
-    ROOM_POW_DIFFICULTY: "16",
-    DRIP_SEPOLIA_WEI: "1",
-    DRIP_ARKIV_WEI: "1",
-    DRIP_BATCH_SECONDS: "600",
-  }),
-);
+const testEnv = readEnv({
+  SEPOLIA_RPC_URL: "http://127.0.0.1:9",
+  RELAYER_PRIVATE_KEY: relayerKey,
+  ARKIV_RPC_URL: "http://127.0.0.1:9",
+  ARKIV_ACCESS_KEY: "test-only",
+  BEE_URL: "http://127.0.0.1:9",
+  POSTAGE_BATCH_ID: "00".repeat(32),
+  ROOM_POW_DIFFICULTY: "16",
+  DRIP_SEPOLIA_WEI: "1",
+  DRIP_ARKIV_WEI: "1",
+  DRIP_BATCH_SECONDS: "600",
+});
+const api = createApi(testEnv);
 afterAll(() => api.close());
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   api.app.request(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 describe("api", () => {
+  it("shares only public registration pages, retries pruned history and preserves each RPC id", async () => {
+    const gateway = createApi({ ...testEnv, SEPOLIA_LOGS_RPC_URL: "https://pruned.example,https://archive.example" });
+    const first = haven.driveRegistryImplBlock!;
+    const filter = {
+      address: haven.appRegistry,
+      topics: [toEventSelector("LabelRegistered(uint256,bytes32,string,address,uint64,address)")],
+      fromBlock: toHex(first),
+      toBlock: toHex(first + 49_999),
+    };
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, init) => {
+      const { id, method } = JSON.parse(String(init?.body));
+      if (String(target).includes("pruned.example")) {
+        return Response.json({ jsonrpc: "2.0", id, error: { code: 4444, message: "pruned history unavailable" } });
+      }
+      return Response.json({ jsonrpc: "2.0", id, result: method === "eth_blockNumber" ? toHex(first + 120_000) : [] });
+    });
+    const rpc = async (id: number, method: string, params: unknown[]) => {
+      const res = await gateway.app.request("/sepolia-rpc", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      });
+      return res.json();
+    };
+    try {
+      const heads = await Promise.all(Array.from({ length: 100 }, (_, id) => rpc(id, "eth_blockNumber", [])));
+      expect(upstream).toHaveBeenCalledTimes(1);
+      heads.forEach((reply, id) => expect(reply).toMatchObject({ id, result: toHex(first + 120_000) }));
+      await rpc(100, "eth_blockNumber", []);
+      expect(upstream).toHaveBeenCalledTimes(2);
+      upstream.mockClear();
+      const replies = await Promise.all(Array.from({ length: 100 }, (_, id) => rpc(id, "eth_getLogs", [filter])));
+      replies.forEach((reply, id) => expect(reply).toEqual({ jsonrpc: "2.0", id, result: [] }));
+      expect(upstream).toHaveBeenCalledTimes(2);
+      await rpc(101, "eth_getLogs", [filter]);
+      expect(upstream).toHaveBeenCalledTimes(2);
+      for (const change of [{ address: haven.roomsRegistry }, { toBlock: "latest" }, { topics: [...filter.topics, null] }]) {
+        await rpc(102, "eth_getLogs", [{ ...filter, ...change }]);
+        await rpc(103, "eth_getLogs", [{ ...filter, ...change }]);
+      }
+      expect(upstream).toHaveBeenCalledTimes(14);
+    } finally {
+      upstream.mockRestore();
+      gateway.close();
+    }
+  });
+
+  it("shares a single retry after an upstream service failure", async () => {
+    const read = registrationLogs();
+    const forward = vi.fn(async () => ({ status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: 0, result: "0x10" }) }))
+      .mockResolvedValueOnce({ status: 503, text: "unavailable" });
+    const replies = await Promise.all(Array.from({ length: 100 }, (_, id) =>
+      read({ jsonrpc: "2.0", id, method: "eth_blockNumber" }, forward)));
+    expect(forward).toHaveBeenCalledTimes(2);
+    replies.forEach(({ text }, id) => expect(JSON.parse(text)).toEqual({ jsonrpc: "2.0", id, result: "0x10" }));
+  });
+
+  it("caches only successful historical pages and keeps partial, failed and mixed batches fresh", async () => {
+    const read = registrationLogs();
+    const first = haven.driveRegistryImplBlock!;
+    const head = first + 100_006;
+    const log = (id: number, start: number, end: number): RpcCall => ({
+      jsonrpc: "2.0", id, method: "eth_getLogs",
+      params: [{
+        address: haven.appRegistry, fromBlock: toHex(start), toBlock: toHex(end),
+        topics: [toEventSelector("LabelRegistered(uint256,bytes32,string,address,uint64,address)")],
+      }],
+    });
+    const batch = [log(1, first, first + 49_999), log(2, first + 50_000, first + 99_999), log(3, first + 100_000, head)];
+    let fail = true;
+    const forward = vi.fn(async (call: RpcCall | RpcCall[]) => {
+      if (Array.isArray(call)) return { status: 200, text: "[]" };
+      const data = call.method === "eth_blockNumber" ? { result: toHex(head) }
+        : fail ? { error: { code: -32000, message: "temporarily unavailable" } } : { result: [] };
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: call.id, ...data }) };
+    });
+    await read({ jsonrpc: "2.0", id: 0, method: "eth_blockNumber" }, forward);
+    expect(JSON.parse((await read(batch[0]!, forward)).text).error.code).toBe(-32000);
+    fail = false;
+    forward.mockClear();
+    const result = await read(batch, forward);
+    expect(JSON.parse(result.text)).toEqual(batch.map(({ id }) => ({ id, jsonrpc: "2.0", result: [] })));
+    expect(forward).toHaveBeenCalledTimes(3);
+    forward.mockClear();
+    await read(batch, forward);
+    expect(forward.mock.calls.map(([call]) => call)).toEqual(batch.slice(1));
+    const mixed = [batch[0]!, { jsonrpc: "2.0", id: 4, method: "eth_sendRawTransaction" }];
+    await read(mixed, forward);
+    expect(forward).toHaveBeenLastCalledWith(mixed);
+  });
+
   it("refuses to start with a missing setting", () => {
     expect(() => readEnv({})).toThrow(/is not set/);
   });
@@ -67,6 +157,21 @@ describe("api", () => {
   it("refuses uploads without a valid signature", async () => {
     const res = await api.app.request("/upload", { method: "POST", body: new Uint8Array(65536) });
     expect(res.status).toBe(403);
+  });
+
+  it("refuses a signed upload when the folder cannot be verified", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const body = new Uint8Array(65536);
+    const auth = await signUpload(account, account.address, body);
+    const res = await api.app.request("/upload", { method: "POST", body, headers: uploadHeaders(auth) });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: { code: "NOT_AUTHORIZED", message: "not a Haven registry" } });
+  });
+
+  it("rejects oversized JSON-RPC payloads before forwarding them", async () => {
+    const body = { method: "eth_call", params: ["0".repeat(1024 * 1024)] };
+    expect((await post("/sepolia-rpc", body)).status).toBe(413);
+    expect((await post("/arkiv-rpc", body)).status).toBe(413);
   });
 
   it("refuses malformed key-log entries before touching the network", async () => {

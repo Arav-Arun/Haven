@@ -1,46 +1,29 @@
 "use client";
 
-import { createDriveClient, type HavenClient } from "@haven/core";
-import { createWebStorage } from "@haven/platform";
+import type { HavenClient } from "@haven/core";
 import type { Identity, Receipt } from "@haven/types";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getAnon } from "./anon";
-import { CLIENT_NEEDS, config, missingConfig } from "./config";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { makeClient, unavailableReason } from "./client";
 
 // The one place the app gets a DriveClient: @haven/core's createDriveClient. There is no mock.
 
-/** What this device keeps per account outside the client's storage (quick-start lists, receipts, housekeeping). */
-const ACCOUNT_KEYS = ["haven:view:", "haven:receipts:", "haven:housekeeping:"];
+const viewCache = new Map<string, unknown>();
+const MAX_VIEWS = 24;
 
-/** Forgets what this device kept about the account that's leaving. */
+/** Clears decrypted metadata left by older releases. */
+function clearLegacyMetadata(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (/^haven:(view|receipts|housekeeping):/.test(key)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Browser storage may be disabled.
+  }
+}
+
 export function forgetAccountCache(): void {
-  for (const k of Object.keys(localStorage)) if (ACCOUNT_KEYS.some((p) => k.startsWith(p))) localStorage.removeItem(k);
-}
-
-/** How often the owner's app runs housekeeping on its own (team sync, members' gas, key refreshes, renewals). */
-const HOUSEKEEPING_EVERY_MS = 6 * 3600_000;
-
-function unavailableReason(): string | null {
-  const missing = missingConfig(CLIENT_NEEDS);
-  if (missing.length) return `This deployment is missing settings: ${missing.join(", ")}.`;
-  return null;
-}
-
-/** The app's one client, on this device's encrypted storage. */
-function makeClient(): HavenClient | null {
-  if (unavailableReason()) return null;
-  const storage = createWebStorage({ dbName: "haven" });
-  return createDriveClient({
-    anon: getAnon(),
-    storage,
-    appOrigin: config.appOrigin,
-    apiUrl: config.apiUrl,
-    beeUrl: config.beeUrl,
-    sepoliaRpcUrl: config.sepoliaRpcUrl,
-    arkivRpcUrl: config.arkivRpcUrl,
-    arkivAccessKey: config.arkivAccessKey,
-    demoMode: config.demoMode,
-  });
+  viewCache.clear();
+  clearLegacyMetadata();
 }
 
 interface DriveState {
@@ -56,17 +39,23 @@ interface DriveState {
 
 const Ctx = createContext<DriveState | null>(null);
 
+export const DriveSession = Ctx.Provider;
+
 export function DriveProvider({ children }: { children: ReactNode }) {
-  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [identity, updateIdentity] = useState<Identity | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const setIdentity = useCallback((next: Identity | null) => {
+    if (!next) setReceipts([]);
+    updateIdentity(next);
+  }, []);
 
-  const client = useMemo(() => (typeof window === "undefined" ? null : makeClient()), []);
+  const client = useMemo(() => (typeof window === "undefined" ? null : makeClient("account")), []);
   const unavailable = useMemo(() => unavailableReason(), []);
 
+  useEffect(clearLegacyMetadata, []);
   useEffect(() => {
     setIdentity(null);
-    setReceipts([]);
     if (!client) return setRestoring(false);
     setRestoring(true);
     let live = true;
@@ -89,49 +78,19 @@ export function DriveProvider({ children }: { children: ReactNode }) {
       off();
       offSignedOut();
     };
-  }, [client]);
-
-  // Receipts are kept on this device for the signed-in account (the last 50), so the drawer still shows what happened
-  // after a reload. One still running when the page closed is shown as finished: it can't report back any more.
-  const receiptsKey = identity ? `haven:receipts:${identity.driveKey}` : null;
-  useEffect(() => {
-    if (!receiptsKey) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(receiptsKey) ?? "[]") as Receipt[];
-      if (saved.length)
-        setReceipts((now) => {
-          const ids = new Set(now.map((r) => r.id));
-          return [...now, ...saved.filter((r) => !ids.has(r.id)).map((r) => ({ ...r, done: true }))]
-            .sort((a, b) => b.startedAt - a.startedAt)
-            .slice(0, 50);
-        });
-    } catch {
-      // unreadable: start empty
-    }
-  }, [receiptsKey]);
-  useEffect(() => {
-    if (!receiptsKey) return;
-    try {
-      localStorage.setItem(receiptsKey, JSON.stringify(receipts.slice(0, 50)));
-    } catch {
-      // full: not kept, nothing else changes
-    }
-  }, [receiptsKey, receipts]);
+  }, [client, setIdentity]);
 
   // The protocol expects an owner's or manager's app to do the upkeep nobody else will: keep team rules in sync, top
   // up members' gas, close refresh requests and renew what Arkiv would otherwise expire. It runs in the background,
   // once per account every few hours; Settings can still run it by hand.
   useEffect(() => {
     if (!client || !identity?.ensName) return;
-    const key = `haven:housekeeping:${identity.driveKey}`;
-    if (Date.now() - Number(localStorage.getItem(key) ?? 0) < HOUSEKEEPING_EVERY_MS) return;
-    localStorage.setItem(key, String(Date.now()));
-    void client.maintain().catch(() => undefined); // each step reports in the receipts drawer
+    void client.maintain({ background: true }).catch(() => undefined);
   }, [client, identity]);
 
   const value = useMemo(
     () => ({ client, unavailable, identity, restoring, setIdentity, receipts }),
-    [client, unavailable, identity, restoring, receipts],
+    [client, unavailable, identity, restoring, setIdentity, receipts],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -142,66 +101,39 @@ export function useDrive(): DriveState {
   return v;
 }
 
-/**
- * Runs `load` with the client whenever its inputs change, with loading and error state. With `cache`, the last
- * result for this account is shown at once (kept on this device until sign-out) while a fresh one loads behind it, so
- * pages open with your folders straight away.
- */
+/** Loads a view and optionally keeps its last result in this tab for the signed-in account. */
 export function useLoad<T>(load: ((c: HavenClient) => Promise<T>) | null, deps: unknown[], cache?: string) {
   const { client, identity } = useDrive();
-  const identityRef = useRef<string | null>(null);
-  identityRef.current = identity?.driveKey ?? null;
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(false);
+  const owner = identity?.driveKey ?? null;
+  const enabled = Boolean(client && load);
+  const scope = JSON.stringify([owner, cache, ...deps]);
+  const key = cache && owner ? scope : null;
+  const [result, setResult] = useState<{ scope: string; data: T | null; error: unknown; loading: boolean } | null>(null);
   const [tick, setTick] = useState(0);
-  // Not keyed by the account: the account is only known after start-up lookups, which is what this is here to skip.
-  // Each entry records whose it is, and is dropped if a different account turns out to be signed in.
-  const key = cache ? `haven:view:${cache}` : null;
-  const me = identity?.driveKey ?? null;
-  useEffect(() => {
-    if (!key || !me) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? "null") as { who: string | null; data: T } | null;
-      if (saved?.who && saved.who !== me) {
-        localStorage.removeItem(key);
-        setData(null);
-      }
-    } catch {
-      // ignore
-    }
-  }, [key, me]);
+  const current = enabled && result?.scope === scope ? result : null;
+  const cached = enabled && key ? (viewCache.get(key) as T | undefined) ?? null : null;
+
   useEffect(() => {
     if (!client || !load) return;
     let live = true;
-    if (key) {
-      try {
-        const saved = JSON.parse(localStorage.getItem(key) ?? "null") as { who: string | null; data: T } | null;
-        if (saved && (!me || !saved.who || saved.who === me)) setData(saved.data);
-      } catch {
-        // a cache that can't be read is just skipped
-      }
-    }
-    setLoading(true);
-    setError(null);
-    load(client)
-      .then((d) => {
+    setResult((prev) => ({ scope, data: prev?.scope === scope ? prev.data : cached, error: null, loading: true }));
+    load(client).then(
+      (data) => {
         if (!live) return;
-        setData(d);
         if (key) {
-          try {
-            localStorage.setItem(key, JSON.stringify({ who: identityRef.current, data: d }));
-          } catch {
-            // full or not serialisable: no cache, nothing else changes
-          }
+          viewCache.delete(key);
+          viewCache.set(key, data);
+          if (viewCache.size > MAX_VIEWS) viewCache.delete(viewCache.keys().next().value!);
         }
-      })
-      .catch((e) => live && setError(e))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
+        setResult({ scope, data, error: null, loading: false });
+      },
+      (error) => {
+        if (live) setResult((prev) => ({ scope, data: prev?.scope === scope ? prev.data : null, error, loading: false }));
+      },
+    );
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, tick, key, ...deps]);
-  return { data, error, loading, reload: () => setTick((t) => t + 1) };
+  }, [client, enabled, tick, scope]);
+
+  return { data: current?.data ?? cached, error: current?.error ?? null, loading: current?.loading ?? enabled, reload: () => setTick((t) => t + 1) };
 }

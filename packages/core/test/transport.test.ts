@@ -131,6 +131,46 @@ describe("anonTransport batching", () => {
     expect(await Promise.all([call(anon, "eth_a", undefined, url), call(anon, "eth_b", undefined, url)])).toEqual(["eth_a", "eth_b"]);
     expect(posts.filter((p) => !p.batch).map((p) => p.methods[0]).sort()).toEqual(["eth_a", "eth_b"]);
   });
+
+  it("coalesces simultaneous identical reads within one isolation key", async () => {
+    const { anon, posts } = batchAnon();
+    const results = await Promise.all([
+      ...Array.from({ length: 100 }, () => call(anon, "eth_blockNumber", "room-a")),
+      call(anon, "eth_blockNumber", "room-b"),
+    ]);
+    expect(results).toEqual(Array(101).fill("eth_blockNumber"));
+    expect(posts).toHaveLength(2);
+    expect(posts.map((post) => post.isolationKey)).toEqual(["room-a", "room-b"]);
+  });
+
+  it("moves a log read to the archive when the primary reports pruned history over HTTP 200", async () => {
+    const archive = "https://archive.example";
+    const anon = passthroughAnon(async (url) => url === RPC
+      ? Response.json({ id: 1, error: { code: 4444, message: "pruned history unavailable" } })
+      : ok([]));
+    expect(await call(anon, "eth_getLogs", "room", `${RPC},${archive}`)).toEqual([]);
+  });
+
+  it("fails over after overload with bounded concurrency and without a burst of single retries", async () => {
+    const fallback = "https://rpc.example/fallback";
+    const posts: { url: string; count: number }[] = [];
+    let active = 0;
+    let peak = 0;
+    const anon = passthroughAnon(async (url, init) => {
+      const calls = JSON.parse(String(init?.body)) as { id: number; method: string }[];
+      posts.push({ url: String(url), count: calls.length });
+      if (url === RPC) return new Response(null, { status: 429 });
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active--;
+      return Response.json(calls.map(({ id, method }) => ({ id, result: method })));
+    });
+    const methods = Array.from({ length: 120 }, (_, i) => `eth_read_${i}`);
+    expect(await Promise.all(methods.map((method) => call(anon, method, "room", `${RPC},${fallback}`)))).toEqual(methods);
+    expect(posts.filter(({ url }) => url === RPC)).toEqual(Array(6).fill({ url: RPC, count: 20 }));
+    expect(posts.filter(({ url }) => url === fallback)).toEqual(Array(6).fill({ url: fallback, count: 20 }));
+    expect(peak).toBe(3);
+  });
 });
 
 describe("Node adapters", () => {

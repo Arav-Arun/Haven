@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 492" role="img" aria-labelledby="title desc">
+  <title id="title">How a file travels through Haven</title>
+  <desc id="desc">The sender encrypts a file locally. Bee stores ciphertext on Swarm. Arkiv indexes the reference and sealed metadata. Sepolia records the role and expiry for a fresh address. The recipient validates the writer, fetches the file and decrypts locally.</desc>
+  <defs>
+    <style>
+      text { font: 18px Arial, Helvetica, sans-serif; fill: #445163 }
+      .label { font-size: 16px; font-weight: bold; fill: #2454ac }
+      .title { font-size: 22px; font-weight: bold; fill: #142237 }
+    </style>
+    <path id="arrow" d="M0 0h38m-7-7 7 7-7 7" fill="none" stroke="#77869a" stroke-width="1.8"/>
+  </defs>
+  <rect width="1060" height="492" fill="#fff"/>
+  <path d="M28 56h1004M28 164h1004M28 272h1004M28 380h1004" stroke="#dce2ea"/>
+  <g class="label">
+    <text x="32" y="36" class="label">Sender’s device</text>
+    <text x="392" y="36" class="label">Request route</text>
+    <text x="754" y="36" class="label">Public network</text>
+  </g>
+  <text x="32" y="92" class="title">Encrypt the file</text>
+  <text x="32" y="120">Pad the file and encrypt it</text>
+  <text x="32" y="144">with a new random key.</text>
+  <use href="#arrow" x="320" y="110"/>
+  <text x="392" y="92" class="title">Haven API → Bee</text>
+  <text x="392" y="120">Check write access and send</text>
+  <text x="392" y="144">the encrypted bytes to Bee.</text>
+  <use href="#arrow" x="682" y="110"/>
+  <text x="754" y="92" class="title">Swarm</text>
+  <text x="754" y="120">Stores the ciphertext and</text>
+  <text x="754" y="144">returns its reference.</text>
+  <text x="32" y="200" class="title">Save the reference</text>
+  <text x="32" y="228">Seal the file name, type, size</text>
+  <text x="32" y="252">and key with the epoch key.</text>
+  <use href="#arrow" x="320" y="218"/>
+  <text x="392" y="200" class="title">Arkiv RPC</text>
+  <text x="392" y="228">Haven’s proxy adds its API key</text>
+  <text x="392" y="252">and forwards the signed entry.</text>
+  <use href="#arrow" x="682" y="218"/>
+  <text x="754" y="200" class="title">Arkiv · Rabdi</text>
+  <text x="754" y="228">Indexes the public reference</text>
+  <text x="754" y="252">and encrypted file details.</text>
+  <text x="32" y="308" class="title">Share by ENS name</text>
+  <text x="32" y="336">Derive a fresh address and</text>
+  <text x="32" y="360">choose a role and expiry.</text>
+  <use href="#arrow" x="320" y="326"/>
+  <text x="392" y="308" class="title">Sepolia RPC</text>
+  <text x="392" y="336">Send the signed grant to</text>
+  <text x="392" y="360">the folder’s DriveRegistry.</text>
+  <use href="#arrow" x="682" y="326"/>
+  <text x="754" y="308" class="title">ENSv2 · Sepolia</text>
+  <text x="754" y="336">Records the address, role</text>
+  <text x="754" y="360">and expiry onchain.</text>
+  <text x="32" y="418" class="label">Anon-RPC</text>
+  <text x="172" y="418">Routes supported requests privately across these steps. Activity shows direct connections.</text>
+  <text x="32" y="460" class="label">Recipient</text>
+  <text x="172" y="460">Open Arkiv records  →  Check the writer on Sepolia  →  Fetch from Swarm  →  Decrypt locally</text>
+</svg>

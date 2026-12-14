@@ -26,7 +26,7 @@ export function SharedInbox({ client, onDone }: { client: DriveClient; onDone: (
     );
   }, [client]);
 
-  if (files && files.length === 0) return null;
+  if (files && files.length === 0) return <p>No files are waiting on this device.</p>;
 
   const upload = async () => {
     if (!target || !files) return;
@@ -36,6 +36,7 @@ export function SharedInbox({ client, onDone }: { client: DriveClient; onDone: (
         setProgress(`Encrypting and uploading ${i + 1} of ${files.length}: ${f.name}`);
         await client.upload(target, f.blob, f.name);
         await removeSharedFile(f.id);
+        setFiles((pending) => pending?.filter((item) => item.id !== f.id) ?? []);
       }
       onDone();
       router.push(`/drive?f=${target}`);
@@ -59,6 +60,7 @@ export function SharedInbox({ client, onDone }: { client: DriveClient; onDone: (
             ))}
           </ul>
         )}
+        <p className="text-muted">Pending files stay in this browser profile until you save or discard them.</p>
         <label className="flex flex-col gap-1.5">
           Folder
           <select className={inputClass} value={target} onChange={(e) => setTarget(e.target.value as Address)}>
@@ -73,8 +75,19 @@ export function SharedInbox({ client, onDone }: { client: DriveClient; onDone: (
         </label>
         {progress && <p className="text-muted">{progress}</p>}
         <ErrorNote error={error} />
-        <div className="flex justify-end gap-2">
-          <Button variant="quiet" onClick={onDone}>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="quiet" disabled={!!progress || !files} onClick={async () => {
+            if (!files || !window.confirm("Discard these pending copies from this browser?")) return;
+            try {
+              await Promise.all(files.map((file) => removeSharedFile(file.id)));
+              onDone();
+            } catch (cause) {
+              setError(cause);
+            }
+          }}>
+            Discard
+          </Button>
+          <Button variant="quiet" disabled={!!progress} onClick={onDone}>
             Later
           </Button>
           <Button variant="primary" disabled={!target || !files} pending={!!progress} onClick={upload}>

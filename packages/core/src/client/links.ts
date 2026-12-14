@@ -39,7 +39,7 @@ export async function createLink(ctx: ClientCore, file: FileEntry, expiresAt: Ti
   });
 }
 
-export async function openLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; blob: Blob }> {
+export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: () => Promise<Blob> }> {
   const u = new URL(url);
   const ensName = u.searchParams.get("n") ?? "";
   const secretHex = u.hash.replace(/^#/, "");
@@ -53,8 +53,7 @@ export async function openLink(ctx: ClientCore, url: string): Promise<{ file: Fi
   const expiry = await ctx.sepolia().readContract({ address: record.folder, abi: driveRegistryAbi, functionName: "getExpiry", args: [labelId(label)] });
   if (Number(expiry) <= now()) throw new DriveError("EXPIRED", "This link has ended.");
   const bundle = await openLinkBundle(hexToBytes(`0x${secretHex}`), node, record.bundle);
-  const sealed = await downloadEncrypted(ctx.swarm(), bundle.swarmRef);
-  const plain = await decryptPadded(bundle.fileKey, sealed);
+  const expiresAt = Number(expiry);
   return {
     file: {
       fileId: bundle.fileId,
@@ -70,8 +69,19 @@ export async function openLink(ctx: ClientCore, url: string): Promise<{ file: Fi
       swarmRef: bundle.swarmRef,
       arkivKey: record.key,
     },
-    blob: new Blob([new Uint8Array(plain)], { type: bundle.mime }),
+    expiresAt,
+    async download() {
+      if (expiresAt <= now()) throw new DriveError("EXPIRED", "This link has ended.");
+      const sealed = await downloadEncrypted(ctx.swarm(), bundle.swarmRef);
+      const plain = await decryptPadded(bundle.fileKey, sealed);
+      return new Blob([new Uint8Array(plain)], { type: bundle.mime });
+    },
   };
+}
+
+export async function openLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; blob: Blob }> {
+  const link = await prepareLink(ctx, url);
+  return { file: link.file, blob: await link.download() };
 }
 
 export async function mount(ctx: ClientCore, folder: Address, label: string): Promise<void> {

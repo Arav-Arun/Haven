@@ -186,13 +186,16 @@ class Client implements HavenClient {
   }
 
   // housekeeping
-  maintain(): Promise<Receipt[]> {
-    return maintain.maintain(this.ctx);
+  maintain(options?: { background?: boolean }): Promise<Receipt[]> {
+    return maintain.maintain(this.ctx, options?.background);
   }
 
   // links and mounts
   createLink(file: FileEntry, expiresAt: Timestamp): Promise<ShareLink> {
     return links.createLink(this.ctx, file, expiresAt);
+  }
+  prepareLink(url: string): ReturnType<typeof links.prepareLink> {
+    return links.prepareLink(this.ctx, url);
   }
   openLink(url: string): Promise<{ file: FileEntry; blob: Blob }> {
     return links.openLink(this.ctx, url);

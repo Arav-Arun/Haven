@@ -97,7 +97,7 @@ export interface PassedChecks {
 export const PASS_SETTLED_S = 10 * 60;
 
 const checkId = (c: RoleCheck<EntityInfo>) =>
-  [c.record.key, c.registry, c.role, ...(c.alsoRequire ?? []).flatMap((r) => [r.registry, r.account, r.role])].join(":").toLowerCase();
+  [c.record.key, c.record.creator, c.record.createdAtBlock, c.registry, c.role, ...(c.alsoRequire ?? []).flatMap((r) => [r.registry, r.account, r.role])].join(":").toLowerCase();
 
 export class Validator {
   constructor(
@@ -125,7 +125,7 @@ export class Validator {
     }
     const out: Checked<R> = { valid: [...known], hidden: [] };
     if (!checks.length) return out;
-    const times = await this.clock.timesOf(checks.map((c) => c.record.createdAtBlock));
+    const times = await this.clock.timesOf(new Set(checks.filter((c) => c.record.readonly).map((c) => c.record.createdAtBlock)));
 
     // One wasAllowedMany per (registry, role): every question is "did `account` hold `role` at `t`?".
     type Question = { registry: Address; role: bigint; account: Address; t: number; answer?: boolean };
@@ -136,7 +136,8 @@ export class Validator {
         out.hidden.push({ record: check.record, reason: "not-readonly" });
         continue;
       }
-      const t = times.get(check.record.createdAtBlock)!;
+      const t = times.get(check.record.createdAtBlock);
+      if (t === undefined || !Number.isSafeInteger(t) || t < 0) throw new Error("Missing or invalid Arkiv block time");
       const parts: Question[] = [
         { registry: check.registry, role: check.role, account: check.record.creator, t },
         ...(check.alsoRequire ?? []).map((r) => ({ ...r, t })),
@@ -152,12 +153,7 @@ export class Validator {
       groups.set(id, list);
     }
     for (const list of groups.values()) {
-      const answers = await this.history.allowedMany(
-        list[0]!.registry,
-        list.map((q) => q.account),
-        list[0]!.role,
-        list.map((q) => q.t),
-      );
+      const answers = await this.checkTimes(list[0]!.registry, list[0]!.role, list);
       list.forEach((q, i) => (q.answer = answers[i] === true));
     }
     const settled = Math.floor(Date.now() / 1000) - PASS_SETTLED_S;
@@ -227,18 +223,23 @@ export class Validator {
     const files = await this.checkRoles(input.files.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_WRITE })));
     const anonymous = input.zk ? await checkZkFiles(input.zk.files, input.zk.joins, folder, this.history, this.clock) : { valid: [], hidden: [] };
     const hiddenFiles: Hidden<FileRecord>[] = [...files.hidden, ...anonymous.hidden];
-    // Anonymous writers could be anyone in the group, so they never count as managers.
-    const writersWhoManage = await this.managersAt(folder, files.valid);
     const rotationsInOrder = [...versions.values()].sort(byBlockThenKey);
     const refreshesInOrder = [...ref.valid].sort(byBlockThenKey);
-    const kept: (FileRecord & { createdAt: number; zk?: ZkWriteInfo })[] = [];
-    for (const f of [...files.valid, ...anonymous.valid]) {
-      // the latest version at the file's block (a rotation in the same block counts as earlier)
-      let latest: (RotationRecord & { createdAt: number }) | undefined;
-      for (const r of rotationsInOrder) {
-        if (r.createdAtBlock > f.createdAtBlock) break;
+    type Candidate = FileRecord & { createdAt: number; zk?: ZkWriteInfo };
+    const kept: Candidate[] = [];
+    const duringRefresh: Candidate[] = [];
+
+    // Merge the three timelines once. A rotation in a file's block already applies, but
+    // a request in the same block stays open until a strictly later rotation.
+    let ri = 0;
+    let qi = 0;
+    let latest: (typeof rotationsInOrder)[number] | undefined;
+    for (const f of [...files.valid, ...anonymous.valid].sort(byBlockThenKey)) {
+      while (ri < rotationsInOrder.length && rotationsInOrder[ri]!.createdAtBlock <= f.createdAtBlock) {
+        const r = rotationsInOrder[ri++]!;
         if (!latest || r.version > latest.version) latest = r;
       }
+      while (qi < refreshesInOrder.length && refreshesInOrder[qi]!.createdAtBlock <= f.createdAtBlock) qi++;
       if (!latest || f.version > latest.version || !versions.has(f.version)) {
         hiddenFiles.push({ record: f, reason: "unknown-version" });
         continue;
@@ -252,11 +253,20 @@ export class Validator {
         hiddenFiles.push({ record: f, reason: "back-dated" });
         continue;
       }
-      if (!writersWhoManage.has(f.key) && refreshOpenAt(f.createdAtBlock, refreshesInOrder, rotationsInOrder)) {
-        hiddenFiles.push({ record: f, reason: "refresh-open" });
-        continue;
+      if (refreshOpen(refreshesInOrder[qi - 1], rotationsInOrder[ri - 1])) duringRefresh.push(f);
+      else kept.push(f);
+    }
+
+    // Only files written during a refresh need a second permission check. Anonymous
+    // entries cannot establish a manager identity even if their transaction sender can.
+    if (duringRefresh.length) {
+      const named = duringRefresh.filter((f) => !f.zk);
+      const managers = await this.checkTimes(folder, ROLE_DRIVE_SHARE, named.map((f) => ({ account: f.creator, t: f.createdAt })));
+      let i = 0;
+      for (const f of duringRefresh) {
+        if (!f.zk && managers[i++]) kept.push(f);
+        else hiddenFiles.push({ record: f, reason: "refresh-open" });
       }
-      kept.push(f);
     }
 
     // 4. Tombs: WRITE at creation; a tomb deletes the file id's entries written at or before it.
@@ -278,7 +288,7 @@ export class Validator {
       files: live.sort(byBlockThenKey),
       versions,
       latestVersion,
-      refreshOpen: refreshOpenAt(null, refreshesInOrder, rotationsInOrder),
+      refreshOpen: refreshOpen(refreshesInOrder.at(-1), rotationsInOrder.at(-1)),
       hiddenFiles,
       hiddenRotations,
       hiddenRefreshes: ref.hidden,
@@ -287,16 +297,24 @@ export class Validator {
     };
   }
 
-  /** Which file writers held SHARE (were managers) when they wrote: managers may write during an open refresh. */
-  private async managersAt(folder: Address, files: (FileRecord & { createdAt: number })[]): Promise<Set<string>> {
-    if (files.length === 0) return new Set();
-    const answers = await this.history.allowedMany(
-      folder,
-      files.map((f) => f.creator),
-      ROLE_DRIVE_SHARE,
-      files.map((f) => f.createdAt),
-    );
-    return new Set(files.filter((_, i) => answers[i]).map((f) => f.key));
+  /** Multiple records by one account in the same second require one history lookup. */
+  private async checkTimes(registry: Address, role: bigint, questions: { account: Address; t: number }[]): Promise<boolean[]> {
+    if (!questions.length) return [];
+    const indices = new Map<string, number>();
+    const unique: typeof questions = [];
+    const positions = questions.map((q) => {
+      const id = `${q.account.toLowerCase()}:${q.t}`;
+      let index = indices.get(id);
+      if (index === undefined) {
+        index = unique.length;
+        indices.set(id, index);
+        unique.push(q);
+      }
+      return index;
+    });
+    const answers = await this.history.allowedMany(registry, unique.map((q) => q.account), role, unique.map((q) => q.t));
+    if (answers.length !== unique.length) throw new Error("Incomplete role history response");
+    return positions.map((i) => answers[i] === true);
   }
 }
 
@@ -330,19 +348,9 @@ function plausibleSchedule(r: RotationRecord & { createdAt: number }): boolean {
   return Math.abs(r.t0 - r.createdAt) <= ROTATION_SKEW_SECONDS + r.epochLength;
 }
 
-/**
- * A refresh request is open at `block` if a valid one was created at or before it and no valid rotation was created
- * after the request and at or before `block`. `block` null means "now".
- */
-function refreshOpenAt(block: bigint | null, refreshes: EntityInfo[], rotations: EntityInfo[]): boolean {
-  for (const r of refreshes) {
-    if (block !== null && r.createdAtBlock > block) break;
-    const closed = rotations.some(
-      (rot) => rot.createdAtBlock > r.createdAtBlock && (block === null || rot.createdAtBlock <= block),
-    );
-    if (!closed) return true;
-  }
-  return false;
+/** Only the most recent request and rotation at the time of a write matter. */
+function refreshOpen(request?: EntityInfo, rotation?: EntityInfo): boolean {
+  return !!request && (!rotation || request.createdAtBlock >= rotation.createdAtBlock);
 }
 
 export type {

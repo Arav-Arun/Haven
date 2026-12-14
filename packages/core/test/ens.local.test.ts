@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   accessOf,
+  changeAccess,
+  registryVersion,
   createFolder,
   createLinkName,
   deployDrive,
@@ -34,6 +36,7 @@ import {
   wasAllowed,
   wasAllowedMany,
 } from "../src/ens";
+import { rotationRecipients } from "../src/client/folder-state";
 import { startLocalChain, type LocalChain } from "./localchain";
 
 let chain: LocalChain;
@@ -291,5 +294,62 @@ describe("access that ends", () => {
       code: "NOT_AUTHORIZED",
     });
     await expect(grantRoleUntil(K.writer, registry, someone, "viewer", now - 1)).rejects.toMatchObject({ code: "EXPIRED" });
+  });
+});
+
+describe("team transactions", () => {
+  it("changes 14 grants in one receipt, and rejects an invalid batch without partial grants", async () => {
+    const { K, registry } = await newDrive(true);
+    const v2 = { driveRegistryV2Impl: chain.implementation };
+    const steps: ReceiptStep[] = [];
+    const log = (step: ReceiptStep) => steps.push(step);
+    const grants = Array.from({ length: 14 }, (_, i) => ({
+      address: `0x${(i + 500).toString(16).padStart(40, "0")}` as const,
+      role: i === 0 ? "editor" as const : "viewer" as const,
+      until: null,
+    }));
+    const invalid = { grant: [...grants.slice(0, 13), { ...grants[13]!, address: K.address }] };
+    await expect(changeAccess(K.writer, registry, invalid, log, v2, chain.factory)).rejects.toThrow();
+    expect((await accessOf(chain.public, registry, grants[0]!.address)).roles).toBe(0n);
+    expect(steps).toHaveLength(0);
+    await changeAccess(K.writer, registry, { grant: grants }, log, v2, chain.factory);
+    expect(steps).toHaveLength(1);
+    expect((await accessOf(chain.public, registry, grants[0]!.address)).roles).toBe(roleBits("editor"));
+    expect((await accessOf(chain.public, registry, grants[13]!.address)).roles).toBe(roleBits("viewer"));
+    await changeAccess(K.writer, registry, { revoke: grants.map((g) => g.address) }, log, v2, chain.factory);
+    expect(steps).toHaveLength(2);
+    expect((await accessOf(chain.public, registry, grants[13]!.address)).roles).toBe(0n);
+  });
+
+  it("checks a stale roster against live revocations, expiry changes and demotions before rotation", async () => {
+    const { K, registry } = await newDrive(false);
+    const a = (await chain.newWriter()).address;
+    const b = (await chain.newWriter()).address;
+    const until = (await chain.now()) + 3600;
+    await grantRoleUntil(K.writer, registry, a, "viewer", null);
+    await grantRoleUntil(K.writer, registry, b, "viewer", until);
+    await revokeAccess(K.writer, registry, a);
+    const members = [a, b].map((address) => ({
+      address, role: "viewer" as const, until: null, memberKey: new Uint8Array(32), hiddenFromMembers: true, label: null, via: "direct" as const,
+    }));
+    const now = await chain.now();
+    const next = await rotationRecipients(chain.public, registry, { managers: [], members }, now);
+    expect(next.members).toEqual([{ ...members[1], until }]);
+    const stale = { managers: [{ ...members[1]!, role: "manager" as const }], members: [] };
+    await expect(rotationRecipients(chain.public, registry, stale, now)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+  });
+
+  it("uses single writes for a recognized legacy proxy and rejects unknown implementations", async () => {
+    const { K, registry } = await newDrive(false);
+    const legacy = { driveRegistryImpl: chain.implementation, driveRegistryV2Impl: chain.labelStore };
+    const unknown = { driveRegistryV2Impl: chain.labelStore };
+    const steps: ReceiptStep[] = [];
+    const log = (step: ReceiptStep) => steps.push(step);
+    const grant = [chain.labelStore, chain.namer].map((address) => ({ address, role: "viewer" as const, until: null }));
+    expect(await registryVersion(chain.public, registry, legacy, chain.factory)).toBe(1);
+    await expect(changeAccess(K.writer, registry, { grant }, log, unknown, chain.factory)).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    expect(steps).toHaveLength(0);
+    await changeAccess(K.writer, registry, { grant }, log, legacy, chain.factory);
+    expect(steps).toHaveLength(2);
   });
 });

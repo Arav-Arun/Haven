@@ -1,7 +1,7 @@
 "use client";
 
 import { Camera, Check, TriangleAlert, Upload } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { describeError } from "./errors";
 import { cx, formatBytes } from "./format";
 import { FxLabel } from "./primitives";
@@ -11,7 +11,7 @@ export interface UploadItem {
   name: string;
   size: number;
   fraction: number;
-  state: "uploading" | "done" | "failed";
+  state: "queued" | "uploading" | "done" | "failed";
   /** Read from the upload's Swarm receipt step: the size anyone can see. */
   paddedBytes?: number;
   error?: unknown;
@@ -23,11 +23,13 @@ export function UploadDropzone({
   uploads,
   disabled,
   disabledReason,
+  picker,
 }: {
   onFiles: (files: File[]) => void;
   uploads: UploadItem[];
   disabled?: boolean;
   disabledReason?: string;
+  picker?: RefObject<HTMLInputElement | null>;
 }) {
   const [over, setOver] = useState(false);
   const pick = useRef<HTMLInputElement>(null);
@@ -50,7 +52,7 @@ export function UploadDropzone({
           take(e.dataTransfer.files);
         }}
         className={cx(
-          "flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-4 py-6 text-center text-sm transition-colors",
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-4 py-2 text-sm transition-colors",
           over ? "border-action bg-action-soft" : "border-[#c4d5f2] bg-white/60",
           disabled && "opacity-60",
         )}
@@ -58,10 +60,10 @@ export function UploadDropzone({
         <p id={hintId} className="text-muted">
           {disabled
             ? disabledReason
-            : "Drop files here. Each is encrypted on this device and padded to a standard size, so its real size stays private."}
+            : "Drop files here. Files are encrypted on this device."}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
-          <button
+          {!picker && <button
             onClick={() => pick.current?.click()}
             disabled={disabled}
             aria-describedby={hintId}
@@ -70,7 +72,7 @@ export function UploadDropzone({
             <FxLabel>
               <Upload size={16} aria-hidden /> Choose files
             </FxLabel>
-          </button>
+          </button>}
           <button
             onClick={() => camera.current?.click()}
             disabled={disabled}
@@ -81,7 +83,7 @@ export function UploadDropzone({
             </FxLabel>
           </button>
         </div>
-        <input ref={pick} type="file" multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
+        <input ref={picker ?? pick} type="file" multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
         <input
           ref={camera}
           type="file"
@@ -104,7 +106,8 @@ export function UploadDropzone({
                       <Check size={14} aria-hidden /> Uploaded
                     </span>
                   )}
-                  {u.state === "uploading" && `${Math.round(u.fraction * 100)}%`}
+                  {u.state === "queued" && "Queued"}
+                  {u.state === "uploading" && (u.fraction < 0.25 ? "Preparing…" : u.fraction < 0.7 ? "Transferring…" : "Saving to folder…")}
                   {u.state === "failed" && (
                     <span className="inline-flex items-center gap-1 text-danger">
                       <TriangleAlert size={14} aria-hidden /> Failed

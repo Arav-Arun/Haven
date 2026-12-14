@@ -76,7 +76,9 @@ async function fastForward(seconds: number) {
 // ---- 1. DriveRegistry implementation
 log();
 log("## 1. DriveRegistry implementation");
-if (!recorded().driveRegistryImpl) {
+// A normal run must never switch a live deployment. Preserve the first log-scan block across versions.
+const existing = recorded().driveRegistryV2Impl ?? recorded().driveRegistryImpl;
+if (!existing || (!recorded().driveRegistryV2Impl && process.argv.includes("--deploy-v2"))) {
   const contracts = resolve(repoRoot, "contracts");
   const build = spawnSync("forge", ["build"], { cwd: contracts, stdio: ["ignore", "ignore", "inherit"] });
   if (build.status !== 0) throw new Error("forge build failed");
@@ -104,7 +106,10 @@ if (!recorded().driveRegistryImpl) {
   const receipt = await reader.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success" || !receipt.contractAddress) throw new Error(`deploy failed: ${hash}`);
   const impl = getAddress(receipt.contractAddress);
-  recordDeployment({ driveRegistryImpl: impl, driveRegistryImplBlock: Number(receipt.blockNumber) });
+  recordDeployment({
+    driveRegistryV2Impl: impl,
+    driveRegistryImplBlock: recorded().driveRegistryImplBlock ?? Number(receipt.blockNumber),
+  });
   log(`- deployed ${impl} in block ${receipt.blockNumber} — gas ${receipt.gasUsed} — https://sepolia.etherscan.io/tx/${hash}`);
 
   if (process.env.ETHERSCAN_API_KEY && !isRehearsal) {
@@ -121,7 +126,7 @@ if (!recorded().driveRegistryImpl) {
     log(`- Etherscan: skipped (${isRehearsal ? "rehearsal" : "no ETHERSCAN_API_KEY"})`);
   }
 } else {
-  log(`- already deployed: ${recorded().driveRegistryImpl}`);
+  log(`- already deployed: ${existing}`);
 }
 
 // ---- 2. haven.eth

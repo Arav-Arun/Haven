@@ -2,7 +2,7 @@
 
 import type { DriveClient, Folder } from "@haven/types";
 import { Button, Dialog, EmptyState, ErrorNote, FolderRows, NewFolderDialog, Skeleton, inputClass, useNow } from "@haven/ui";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useLoad } from "@/lib/drive";
@@ -85,6 +85,9 @@ export function FolderListPage({
   const now = useNow(5000);
   const list = useLoad((c) => c.listFolders(which), [which], `folders:${which}`);
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLowerCase();
+  const visible = list.data?.filter((folder) => folder.displayName.toLowerCase().includes(search) || folder.ensName.toLowerCase().includes(search));
   const go = (f: Folder) => router.push(`/drive?f=${f.registry}`);
 
   return (
@@ -100,13 +103,26 @@ export function FolderListPage({
       </div>
 
       {list.loading && !list.data && <Skeleton />}
-      <ErrorNote error={list.error} />
+      {Boolean(list.error) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <ErrorNote error={list.error} />
+          <Button variant="quiet" onClick={list.reload}>Retry</Button>
+        </div>
+      )}
+      {Boolean(list.data?.length) && (
+        <label className="relative block max-w-sm">
+          <span className="sr-only">Find a folder</span>
+          <Search className="pointer-events-none absolute top-3 left-3.5 text-muted" size={17} aria-hidden />
+          <input className={`${inputClass} pl-10`} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a folder" />
+        </label>
+      )}
       {list.data?.length === 0 && (
         <EmptyState icon={empty.icon} title={empty.title}>
           <p>{empty.body}</p>
         </EmptyState>
       )}
-      {list.data && <FolderRows folders={list.data} now={now} onOpen={go} />}
+      {visible && visible.length > 0 && <FolderRows folders={visible} now={now} onOpen={go} />}
+      {visible?.length === 0 && search && Boolean(list.data?.length) && <p role="status" className="text-sm text-muted">No matching folders.</p>}
 
       {which === "root" ? (
         <NewFolderDialog

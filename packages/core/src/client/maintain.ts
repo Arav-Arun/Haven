@@ -9,7 +9,7 @@ import { toDriveError } from "../errors";
 import { type Roster, type RosterMember } from "../records";
 
 import type { ClientCore } from "./core";
-import { MEMBER_TGLM, LOW_TGLM, now, type Holding, type FolderKeys } from "./shared";
+import { MEMBER_TGLM, LOW_TGLM, STORE, json, parse, now, type Holding, type FolderKeys } from "./shared";
 import { latestRoster, readFolder } from "./folder-state";
 import { ownedFolders } from "./folders";
 import { ensureGas } from "./gas";
@@ -19,7 +19,15 @@ import { refresh } from "./members";
 import { folderRenewalsDue, renew, renewOwnKeyLog } from "./renewal";
 import { syncFolder } from "./teams";
 
-export async function maintain(ctx: ClientCore): Promise<Receipt[]> {
+export async function maintain(ctx: ClientCore, background = false): Promise<Receipt[]> {
+  if (background) {
+    const account = ctx.requireKeys();
+    const { storage } = ctx.cfg;
+    const last = parse<{ owner: string; at: number }>(await storage.get(STORE.maintenance).catch(() => null));
+    if (ctx.keys !== account || (last?.owner === account.driveAddress && now() - last.at < 6 * 3600)) return [];
+    await storage.set(STORE.maintenance, json({ owner: account.driveAddress, at: now() })).catch(() => undefined);
+    if (ctx.keys !== account) return [];
+  }
   const done: Receipt[] = [];
   await renewOwnKeyLog(ctx).catch(() => undefined); // its own receipt says how it went
   // Subfolders too (their own team and group rules).

@@ -40,7 +40,7 @@ export function pad(data: Uint8Array): Uint8Array {
 export function unpad(framed: Uint8Array): Uint8Array {
   if (framed.length < LENGTH_PREFIX) throw new Error("padded data too short");
   const length = new DataView(framed.buffer, framed.byteOffset, framed.byteLength).getUint32(0, false);
-  if (length > framed.length - LENGTH_PREFIX) throw new Error("corrupt padding length");
+  if (length > MAX_FILE_BYTES || length > framed.length - LENGTH_PREFIX) throw new Error("corrupt padding length");
   return framed.slice(LENGTH_PREFIX, LENGTH_PREFIX + length);
 }
 

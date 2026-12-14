@@ -2,42 +2,13 @@
 
 import { NETWORKS } from "@haven/platform";
 import type { AnonStatus, PrivateNetwork, Receipt } from "@haven/types";
-import { Button, ErrorNote, shortAddress } from "@haven/ui";
+import { Button, ErrorNote, shortAddress, useNow } from "@haven/ui";
 import { useEffect, useState } from "react";
 import { chooseNetwork, getAnon, selectedNetwork, unavailableReason } from "@/lib/anon";
 import { config } from "@/lib/config";
 import { useDrive } from "@/lib/drive";
 import { useSignOut } from "@/lib/signout";
-import { useInstall } from "@/lib/pwa";
 import { Devices, LinkName, MyKey } from "@/components/KeyDirectory";
-import { useNow } from "@haven/ui";
-
-
-function Install() {
-  const { state, install } = useInstall();
-  return (
-    <section className="surface rounded-2xl p-5 text-sm">
-      <h2 className="font-medium">Phone app</h2>
-      {state === "installed" && <p className="mt-1 text-muted">Installed. Haven opens from your home screen, even offline.</p>}
-      {state === "can-install" && (
-        <div className="mt-2 flex flex-col items-start gap-2">
-          <p className="text-muted">Install Haven to open it from your home screen and share files into it from other apps.</p>
-          <Button variant="primary" onClick={install}>
-            Install the app
-          </Button>
-        </div>
-      )}
-      {state === "ios" && (
-        <p className="mt-1 text-muted">On iPhone: tap the Share button in Safari, then &quot;Add to Home Screen&quot;.</p>
-      )}
-      {state === "unavailable" && (
-        <p className="mt-1 text-muted">
-          Open this site on your phone to install it. On Android, use Chrome; on iPhone, Safari&apos;s &quot;Add to Home Screen&quot;.
-        </p>
-      )}
-    </section>
-  );
-}
 
 /** Who is signed in, the housekeeping run, and sign-out. */
 function Account() {
@@ -139,7 +110,6 @@ export default function SettingsPage() {
       <MyKey />
       <SettingsDevices />
       <LinkName />
-      <Install />
 
       <section className="surface rounded-2xl p-5">
         <h2 className="font-medium">Private network</h2>

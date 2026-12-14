@@ -56,11 +56,10 @@ export function useWalletKind(): WalletKind | null {
 }
 
 /** Connects injected and mobile wallets through RainbowKit. */
-export function ConnectWallet() {
+export function ConnectWallet({ kind }: { kind: WalletKind | null }) {
   const { address, isConnected, connector } = useAccount();
   const { openConnectModal } = useConnectModal();
   const { disconnect } = useDisconnect();
-  const kind = useWalletKind();
   // Wallets are only found in the browser, so the list is drawn after hydration to match the prerendered page.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);

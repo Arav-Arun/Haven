@@ -11,11 +11,11 @@ import { BackButton } from "./BackButton";
 import { NetworkBadge } from "./NetworkBadge";
 
 const NAV: Omit<NavItem, "active">[] = [
-  { href: "/drive", label: "My drive", icon: <HardDrive size={20} aria-hidden />, primary: true },
-  { href: "/rooms", label: "Rooms", icon: <DoorClosed size={20} aria-hidden />, primary: true },
+  { href: "/drive", label: "Files", icon: <HardDrive size={20} aria-hidden />, primary: true },
+  { href: "/rooms", label: "Rooms", icon: <DoorClosed size={20} aria-hidden /> },
   { href: "/shared", label: "Shared", icon: <Inbox size={20} aria-hidden />, primary: true },
-  { href: "/groups", label: "Groups", icon: <UsersRound size={20} aria-hidden />, primary: true },
-  { href: "/settings", label: "Settings", icon: <Settings size={20} aria-hidden />, primary: true },
+  { href: "/groups", label: "Groups", icon: <UsersRound size={20} aria-hidden /> },
+  { href: "/settings", label: "Settings", icon: <Settings size={20} aria-hidden /> },
 ];
 
 /** Leaving: a door with an arrow into its frame, in red line art. */
@@ -55,14 +55,10 @@ function SignOutButton() {
   );
 }
 
-/** Back, at the top of every app page. A folder in the drive (/drive?f=) draws its own, which goes to its parent. */
+/** My drive is the root. FolderView handles navigating to a parent inside the drive. */
 function ShellBack() {
-  const path = usePathname();
   const folder = useSearchParams().get("f");
-  if (folder && path.startsWith("/drive")) return null;
-  // Opened on its own: a folder's public view goes back to that folder, the drive to home, anything else to the drive.
-  const fallback = folder ? `/drive?f=${folder}` : path.startsWith("/drive") ? "/" : "/drive";
-  return <BackButton fallback={fallback} className="mb-4" />;
+  return <BackButton fallback={folder ? `/drive?f=${encodeURIComponent(folder)}` : "/drive"} className="mb-4" />;
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -78,7 +74,10 @@ export function Shell({ children }: { children: ReactNode }) {
   );
   return (
     <AppShell
-      nav={NAV.map((n) => ({ ...n, active: path === n.href || path.startsWith(`${n.href}/`) }))}
+      nav={NAV.map((n) => ({
+        ...n,
+        active: path === n.href || path.startsWith(`${n.href}/`) || (n.href === "/drive" && path.startsWith("/preview")),
+      }))}
       Link={Link}
       status={null}
       account={who}
@@ -87,19 +86,21 @@ export function Shell({ children }: { children: ReactNode }) {
         <button
           onClick={() => setOpen(true)}
           className="btn-clay fx inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold"
-          aria-label={`Receipts${pending ? ", an action is in progress" : ""}`}
+          aria-label={`Activity${pending ? ", an action is in progress" : ""}`}
         >
           <FxLabel>
             <ReceiptText size={18} aria-hidden />
-            <span className="hidden sm:inline">Receipts</span>
+            <span className="hidden sm:inline">Activity</span>
             {pending && <span className="h-2 w-2 animate-pulse rounded-full bg-private" aria-hidden />}
           </FxLabel>
         </button>
       }
     >
-      <Suspense fallback={null}>
-        <ShellBack />
-      </Suspense>
+      {path !== "/drive" && path !== "/drive/" && (
+        <Suspense fallback={null}>
+          <ShellBack />
+        </Suspense>
+      )}
       {children}
       <ReceiptsDrawer
         open={open}

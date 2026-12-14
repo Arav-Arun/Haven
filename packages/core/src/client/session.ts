@@ -1,13 +1,13 @@
 // Session: signing in (keys derived from one signature), restoring a saved session, signing out, and claiming a
 // free name under haven.eth.
 
-import { type Address, type Identity, type SignInSource } from "@haven/types";
+import { DriveError, type Address, type Identity, type SignInSource } from "@haven/types";
 import { getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { requireDeployed, haven } from "../addresses";
+import { requireDeployed } from "../addresses";
 import { signClaim, type ClaimResponse, type DripResponse } from "../api";
-import { findRegistry, getHavenKey, isLabelAvailable, listChildren } from "../ens";
+import { findRegistry, getHavenKey, isLabelAvailable } from "../ens";
 import { toDriveError } from "../errors";
 import { assertMatchesPublished, deriveKeys, exportSeed as encodeSeed, importSeed, keyMaterialFrom, signInMessage as buildSignInMessage, type IdentityKeys } from "../keys";
 import { checkUserLabel, verifyClaim } from "../naming";
@@ -21,19 +21,21 @@ export function signInMessage(ctx: ClientCore, address: Address): string {
 }
 
 /** The name a wallet (or a passkey/"Try it" drive key) claimed, found from haven.eth's registrations. */
-async function nameOwnedBy(ctx: ClientCore, owner: Address): Promise<string | null> {
-  const app = requireDeployed("appRegistry");
+async function lookupAccount(ctx: ClientCore, owner: Address) {
   // Only this owner's names get their registry read, not every haven.eth name (the log scan itself is one pass).
-  const theirs = await listChildren(ctx.sepolia(), app, { fromBlock: BigInt(haven.driveRegistryImplBlock ?? 0), owner });
+  const theirs = await ctx.namesForOwner(owner).catch((error) => {
+    if (toDriveError(error).code === "RATE_LIMITED") throw error;
+    throw new DriveError("NETWORK", "Could not read Haven registrations on Sepolia.");
+  });
   const mine = theirs.filter((c) => c.registry);
   const last = mine.sort((a, b) => Number(b.blockNumber - a.blockNumber))[0];
-  return last ? `${last.label}.haven.eth` : null;
+  const name = last ? `${last.label}.haven.eth` : null;
+  const published = name ? await getHavenKey(ctx.sepolia(), name) : null;
+  return { name, published };
 }
 
 export async function needsSecondSignature(ctx: ClientCore, address: Address): Promise<boolean> {
-  const name = await nameOwnedBy(ctx, getAddress(address));
-  if (!name) return true;
-  return (await getHavenKey(ctx.sepolia(), name)) === null;
+  return (await lookupAccount(ctx, getAddress(address))).published === null;
 }
 
 export function identity(ctx: ClientCore): Identity {
@@ -41,10 +43,10 @@ export function identity(ctx: ClientCore): Identity {
   return { ensName: ctx.ensName, wallet: k.wallet, driveKey: k.driveAddress, spendingPublicKey: k.spendingPublicKey };
 }
 
-async function loadName(ctx: ClientCore, keys: IdentityKeys) {
-  const name = await nameOwnedBy(ctx, keys.wallet ?? keys.driveAddress);
+async function loadName(ctx: ClientCore, keys: IdentityKeys, account?: Awaited<ReturnType<typeof lookupAccount>>) {
+  const { name, published } = account ?? await lookupAccount(ctx, keys.wallet ?? keys.driveAddress);
   if (name) {
-    assertMatchesPublished(keys, await getHavenKey(ctx.sepolia(), name));
+    assertMatchesPublished(keys, published);
     await setDriveRoot(ctx, await findRegistry(ctx.sepolia(), name));
   }
   ctx.ensName = name;
@@ -59,13 +61,15 @@ async function setDriveRoot(ctx: ClientCore, root: Address | null) {
 
 export async function signIn(ctx: ClientCore, source: SignInSource): Promise<Identity> {
   return ctx.receipts.run("Sign in", async (step) => {
+    // Use the same registration and published key for both signature checks in this attempt.
+    const account = source.kind === "wallet" ? await lookupAccount(ctx, getAddress(source.address)) : undefined;
     const material = await keyMaterialFrom(source, {
       appOrigin: ctx.cfg.appOrigin,
-      firstDevice: () => needsSecondSignature(ctx, (source as { address: Address }).address),
+      firstDevice: async () => account?.published === null,
       getCode: (a) => ctx.sepolia(step).getCode({ address: a }),
     });
     const keys = deriveKeys(material);
-    await loadName(ctx, keys);
+    await loadName(ctx, keys, account);
     ctx.keys = keys;
     ctx.holdings.clear();
     await ctx.cfg.storage.set(STORE.seed, encodeSeed(material));
@@ -134,6 +138,8 @@ export async function signOut(ctx: ClientCore): Promise<void> {
   ctx.driveRoot = null;
   ctx.holdings.clear();
   ctx.fileCache.clear();
+  ctx.sepoliaReaders.clear();
+  ctx.direct.clear();
   ctx.keyLogReads.clear();
   ctx.clearReadCaches();
   ctx.childCache.clear();
@@ -142,7 +148,7 @@ export async function signOut(ctx: ClientCore): Promise<void> {
   ctx.gsocKeys.clear();
   ctx.blockTimes.clear();
   ctx.passes.clear();
-  for (const k of Object.values(STORE)) await ctx.cfg.storage.delete(k);
+  await Promise.all(Object.values(STORE).map((key) => ctx.cfg.storage.delete(key)));
 }
 
 export async function exportSeed(ctx: ClientCore): Promise<Uint8Array> {

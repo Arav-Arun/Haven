@@ -11,7 +11,7 @@ import { driveOwner } from "../ens";
 import { epochAt, isExhausted } from "../epochs";
 import { decryptPadded, encryptPadded, MAX_FILE_BYTES } from "../padding";
 import { newFileId, openFileMeta, sealFileMeta, type FileMeta, type Roster } from "../records";
-import { downloadEncrypted, downloadFolderBlobs, uploadEncrypted } from "../swarm";
+import { downloadEncrypted, forEachFolderBlob, normalizeRef, uploadEncrypted } from "../swarm";
 import { scheduleOf } from "../validator";
 import { madeBy, zkIdentity, type ZkWriteInfo } from "../zk";
 
@@ -38,19 +38,31 @@ async function uploaderLabel(h: Holding, creator: Address, roster: Roster | null
   return "private member";
 }
 
-export async function entries(ctx: ClientCore, folder: Address, h: Holding, fk: FolderKeys): Promise<FileEntry[]> {
+export async function entries(
+  ctx: ClientCore,
+  folder: Address,
+  h: Holding,
+  fk: FolderKeys,
+  select?: "latest" | { fileId: string },
+): Promise<FileEntry[]> {
   const roster = (await latestRoster(ctx, folder, fk, h).catch(() => null))?.roster ?? null;
   const byFile = new Map<string, (FileRecord & { createdAt: number })[]>();
-  for (const f of fk.reading.files) byFile.set(f.fileId, [...(byFile.get(f.fileId) ?? []), f]);
+  for (const record of fk.reading.files) {
+    if (typeof select === "object" && record.fileId !== select.fileId) continue;
+    const revisions = byFile.get(record.fileId);
+    if (revisions) revisions.push(record);
+    else byFile.set(record.fileId, [record]);
+  }
   const out: FileEntry[] = [];
   const labels = new Map<string, string>();
   // The folder's owner, read once for the whole list (it used to be read again for every uploader not in the roster).
   let ownerRead: Promise<Address> | null = null;
   const owner = () => (ownerRead ??= driveOwner(ctx.sepolia(undefined, h.address), folder));
   const me = zkIdentity(h.key, folder);
-  for (const [, revisions] of byFile) {
-    revisions.forEach((record, i) => (record as { revision?: number }).revision = i + 1);
-    for (const record of revisions) {
+  for (const revisions of byFile.values()) {
+    const first = select === "latest" ? revisions.length - 1 : 0;
+    for (let i = first; i < revisions.length; i++) {
+      const record = revisions[i]!;
       const key = epochKeyFrom(fk.copies, record.version, record.epoch);
       let meta: FileMeta | null = null;
       if (key) {
@@ -74,7 +86,7 @@ export async function entries(ctx: ClientCore, folder: Address, h: Holding, fk: 
         name: meta?.name ?? null,
         mime: meta?.mime ?? null,
         size: meta?.size ?? null,
-        version: (record as { revision?: number }).revision ?? 1,
+        version: i + 1,
         epoch: record.epoch,
         uploadedAt: record.createdAt,
         uploadedBy: { address: record.creator, label: anonymousLabel ?? labels.get(c)! },
@@ -89,16 +101,13 @@ export async function entries(ctx: ClientCore, folder: Address, h: Holding, fk: 
 export async function listFiles(ctx: ClientCore, folder: Address): Promise<FileEntry[]> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  const all = await entries(ctx, f, h, await readFolder(ctx, f, h));
-  const latest = new Map<string, FileEntry>();
-  for (const e of all) if ((latest.get(e.fileId)?.version ?? 0) < e.version) latest.set(e.fileId, e);
-  return [...latest.values()].sort((a, b) => b.uploadedAt - a.uploadedAt);
+  return (await entries(ctx, f, h, await readFolder(ctx, f, h), "latest")).sort((a, b) => b.uploadedAt - a.uploadedAt);
 }
 
 export async function listVersions(ctx: ClientCore, folder: Address, fileId: string): Promise<FileEntry[]> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  return (await entries(ctx, f, h, await readFolder(ctx, f, h))).filter((e) => e.fileId === fileId).sort((a, b) => b.version - a.version);
+  return (await entries(ctx, f, h, await readFolder(ctx, f, h), { fileId })).sort((a, b) => b.version - a.version);
 }
 
 export async function upload(ctx: ClientCore, folder: Address, file: Blob, name: string, onProgress?: (fraction: number) => void): Promise<FileEntry> {
@@ -199,7 +208,9 @@ export async function cached(ctx: ClientCore, file: FileEntry) {
     await listVersions(ctx, file.folder, file.fileId);
     hit = ctx.fileCache.get(lower(file.arkivKey));
   }
-  if (!hit) throw new DriveError("NOT_FOUND");
+  if (!hit || !isAddressEqual(hit.record.folder, file.folder) || hit.record.fileId !== file.fileId) {
+    throw new DriveError("NOT_FOUND");
+  }
   if (!hit.meta) throw new DriveError("EXPIRED", "This file was added after your access ended.");
   return hit as { record: FileRecord & { createdAt: number }; meta: FileMeta };
 }
@@ -209,24 +220,37 @@ export async function download(ctx: ClientCore, file: FileEntry): Promise<Blob> 
   const h = await holding(ctx, getAddress(file.folder));
   const blob = await downloadEncrypted(ctx.swarm(), record.swarmRef, undefined, h.address);
   const plain = await decryptPadded(meta.fileKey, blob);
-  return new Blob([new Uint8Array(plain)], { type: meta.mime });
+  return new Blob([plain as BlobPart], { type: meta.mime });
 }
 
 export async function downloadFolder(ctx: ClientCore, folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
   const files = await listFiles(ctx, f);
-  // Fetch every file, readable or not, so the storage node can't tell which ones you can open.
-  const blobs = await downloadFolderBlobs(ctx.swarm(), files.map((x) => x.swarmRef), onProgress, undefined, h.address);
+  // Keep the request set independent of readability. Decrypt before fetching another blob.
+  const groups = new Map<Hex, FileEntry[]>();
+  for (const file of files) {
+    const ref = normalizeRef(file.swarmRef);
+    if (!groups.has(ref)) groups.set(ref, []);
+    if (file.readable) groups.get(ref)!.push(file);
+  }
+  const opened = new Map<FileEntry, { name: string; blob: Blob }>();
+  await forEachFolderBlob(ctx.swarm(), [...groups.keys()], async (ref, sealed) => {
+    for (const file of groups.get(ref)!) {
+      const { meta } = await cached(ctx, file);
+      const plain = await decryptPadded(meta.fileKey, sealed);
+      opened.set(file, { name: meta.name, blob: new Blob([plain as BlobPart], { type: meta.mime }) });
+    }
+  }, onProgress, undefined, h.address);
+
+  // Resolve duplicate names in folder order, independent of network completion order.
   const out = new Map<string, Blob>();
-  for (const x of files) {
-    if (!x.readable) continue;
-    const { meta, record } = await cached(ctx, x);
-    const sealed = blobs.get(record.swarmRef.toLowerCase() as Hex) ?? blobs.get(record.swarmRef);
-    if (!sealed) continue;
-    let name = meta.name;
-    for (let i = 1; out.has(name); i++) name = `${meta.name} (${i})`;
-    out.set(name, new Blob([new Uint8Array(await decryptPadded(meta.fileKey, sealed))], { type: meta.mime }));
+  for (const file of files) {
+    const entry = opened.get(file);
+    if (!entry) continue;
+    let name = entry.name;
+    for (let i = 1; out.has(name); i++) name = `${entry.name} (${i})`;
+    out.set(name, entry.blob);
   }
   return out;
 }
