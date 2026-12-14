@@ -196,8 +196,23 @@ export class Validator {
   }): Promise<FolderReading> {
     const { folder } = input;
 
-    // 1. Rotations: SHARE at creation and a plausible schedule. The earliest valid rotation of each version counts.
-    const rot = await this.checkRoles(input.rotations.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_SHARE })));
+    // These checks depend only on each record's creator and creation time. Start them together so the
+    // Arkiv block-time reads and Sepolia permission calls can batch before we compare the timelines.
+    const [rot, ref, files, anonymous, tombs] = await Promise.all([
+      this.checkRoles(input.rotations.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_SHARE }))),
+      this.checkRoles(input.refreshes.map((record) => ({
+        record,
+        registry: record.group,
+        role: ROLE_DRIVE_SHARE,
+        alsoRequire: [{ registry: folder, account: record.group, role: ROLE_DRIVE_READ }],
+      }))),
+      this.checkRoles(input.files.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_WRITE }))),
+      input.zk?.files.length
+        ? checkZkFiles(input.zk.files, input.zk.joins, folder, this.history, this.clock)
+        : { valid: [], hidden: [] },
+      this.checkRoles(input.tombs.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_WRITE }))),
+    ]);
+    // The earliest valid rotation of each version determines its key schedule.
     const hiddenRotations: Hidden<RotationRecord>[] = [...rot.hidden];
     const versions = new Map<number, RotationRecord & { createdAt: number }>();
     for (const r of [...rot.valid].sort(byBlockThenKey)) {
@@ -209,19 +224,6 @@ export class Validator {
       versions.set(r.version, r);
     }
 
-    // 2. Refresh requests: SHARE on the named group, and that group was a member of this folder at the time.
-    const ref = await this.checkRoles(
-      input.refreshes.map((record) => ({
-        record,
-        registry: record.group,
-        role: ROLE_DRIVE_SHARE,
-        alsoRequire: [{ registry: folder, account: record.group, role: ROLE_DRIVE_READ }],
-      })),
-    );
-
-    // 3. Files: WRITE at creation (or a valid proof, for anonymous entries); then version, epoch and refresh rules.
-    const files = await this.checkRoles(input.files.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_WRITE })));
-    const anonymous = input.zk ? await checkZkFiles(input.zk.files, input.zk.joins, folder, this.history, this.clock) : { valid: [], hidden: [] };
     const hiddenFiles: Hidden<FileRecord>[] = [...files.hidden, ...anonymous.hidden];
     const rotationsInOrder = [...versions.values()].sort(byBlockThenKey);
     const refreshesInOrder = [...ref.valid].sort(byBlockThenKey);
@@ -269,8 +271,7 @@ export class Validator {
       }
     }
 
-    // 4. Tombs: WRITE at creation; a tomb deletes the file id's entries written at or before it.
-    const tombs = await this.checkRoles(input.tombs.map((record) => ({ record, registry: folder, role: ROLE_DRIVE_WRITE })));
+    // A tomb deletes the file id's entries written at or before it.
     const lastTomb = new Map<string, bigint>();
     for (const t of tombs.valid) {
       const prev = lastTomb.get(t.fileId);

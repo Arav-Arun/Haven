@@ -89,7 +89,9 @@ export function createWebStorage(opts: { dbName?: string; idb?: IDBFactory } = {
       const legacy = raw instanceof Uint8Array;
       const sealed = legacy ? raw : raw?.version === 2 ? raw.sealed : null;
       if (!(sealed instanceof Uint8Array) || sealed.length < 28) throw new Error("Invalid stored record");
-      const params = { name: "AES-GCM", iv: sealed.slice(0, 12), additionalData: legacy ? undefined : context(key) };
+      const params: AesGcmParams = { name: "AES-GCM", iv: sealed.slice(0, 12) };
+      // Legacy records were sealed without associated data. Omit the field entirely.
+      if (!legacy) params.additionalData = context(key);
       const plain = await crypto.subtle.decrypt(params, await wrappingKey(), sealed.subarray(12) as BufferSource);
       return new Uint8Array(plain);
     },

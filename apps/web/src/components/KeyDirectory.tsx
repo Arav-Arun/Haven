@@ -29,14 +29,15 @@ export function Devices({ now }: { now: number }) {
     }
   };
   return (
-    <section className="surface rounded-2xl p-5 text-sm">
-      <h2 className="font-medium">Your devices</h2>
-      <p className="mt-1 text-muted">
-        Each device you sign in on is listed in your public log (its label is encrypted to you). A device not used for 90 days
-        drops off. Revoking one makes the app on it sign out the next time it opens.
-      </p>
+    <section className="text-sm" aria-label="Devices">
+      <p className="mb-3 text-muted">Revoke a device to sign it out the next time it opens Haven.</p>
       {devices.loading && !devices.data && <Skeleton rows={2} />}
-      <ErrorNote error={devices.error} />
+      {Boolean(devices.error) && (
+        <div className="flex flex-wrap items-center gap-2" role="status">
+          <p className="text-muted">Couldn’t load your devices.</p>
+          <Button variant="quiet" onClick={devices.reload}>Retry</Button>
+        </div>
+      )}
       {devices.data?.length === 0 && <p className="mt-3 text-muted">No devices listed yet.</p>}
       <ul className="mt-3 flex flex-col divide-y divide-line">
         {devices.data?.map((d) => (

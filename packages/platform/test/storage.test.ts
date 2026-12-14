@@ -1,5 +1,5 @@
 import { IDBFactory } from "fake-indexeddb";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createExtensionStorage, createMemoryStorage, createWebStorage } from "../src";
 
 const bytes = (...n: number[]) => new Uint8Array(n);
@@ -55,7 +55,19 @@ describe("storage adapters", () => {
     const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes(5));
     const values = () => db.transaction("values", "readwrite").objectStore("values");
     await request(values().put(new Uint8Array([...iv, ...new Uint8Array(data)]), "old"));
-    expect(await store.get("old")).toEqual(bytes(5));
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    const strict = vi.spyOn(crypto.subtle, "decrypt").mockImplementation((algorithm, key, data) => {
+      if (typeof algorithm === "object" && "additionalData" in algorithm && algorithm.additionalData === undefined) {
+        return Promise.reject(new TypeError("additionalData must be a BufferSource when supplied"));
+      }
+      return decrypt(algorithm, key, data);
+    });
+    try {
+      expect(await store.get("old")).toEqual(bytes(5));
+      expect(strict.mock.calls[0]?.[0]).not.toHaveProperty("additionalData");
+    } finally {
+      strict.mockRestore();
+    }
     await store.set("old", bytes(6));
     expect((await request(values().get("old"))).version).toBe(2);
     expect(await store.get("old")).toEqual(bytes(6));

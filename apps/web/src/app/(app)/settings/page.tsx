@@ -14,6 +14,8 @@ import { Devices, LinkName, MyKey } from "@/components/KeyDirectory";
 function Account() {
   const { client, identity } = useDrive();
   const signOut = useSignOut();
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const now = useNow(10_000);
   const [ran, setRan] = useState<Receipt[] | null>(null);
   const [pending, setPending] = useState<"maintain" | "signout" | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -52,6 +54,11 @@ function Account() {
         <Button pending={pending === "maintain"} onClick={() => run("maintain")}>
           Run housekeeping now
         </Button>
+        {identity.ensName && (
+          <Button aria-expanded={devicesOpen} aria-controls={devicesOpen ? "account-devices" : undefined} onClick={() => setDevicesOpen((open) => !open)}>
+            {devicesOpen ? "Hide devices" : "Manage devices"}
+          </Button>
+        )}
         <Button variant="quiet" pending={pending === "signout"} onClick={() => run("signout")}>
           Sign out of this device
         </Button>
@@ -66,15 +73,9 @@ function Account() {
         </p>
       )}
       <ErrorNote error={error} className="mt-2" />
+      {identity.ensName && devicesOpen && <div id="account-devices" className="mt-4 border-t border-line pt-4"><Devices now={now} /></div>}
     </section>
   );
-}
-
-function SettingsDevices() {
-  const { identity } = useDrive();
-  const now = useNow(10_000);
-  if (!identity?.ensName) return null;
-  return <Devices now={now} />;
 }
 
 const ABOUT: Record<PrivateNetwork, string> = {
@@ -108,7 +109,6 @@ export default function SettingsPage() {
       <h1>Settings</h1>
       <Account />
       <MyKey />
-      <SettingsDevices />
       <LinkName />
 
       <section className="surface rounded-2xl p-5">

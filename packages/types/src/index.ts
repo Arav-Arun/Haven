@@ -193,7 +193,7 @@ export interface DriveClient {
   claimName(label: string): Promise<Identity>;
 
   // folders and rooms
-  listFolders(parent: Address | "root" | "rooms" | "groups"): Promise<Folder[]>;
+  listFolders(parent: Address | "root" | "rooms" | "groups", onProgress?: (folders: Folder[]) => void): Promise<Folder[]>;
   getFolder(folder: Address): Promise<Folder>;
   createFolder(parent: Address | "root", displayName: string, opts?: { inherit?: boolean }): Promise<Folder>;
   createRoom(displayName: string): Promise<Folder>;

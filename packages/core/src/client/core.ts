@@ -13,7 +13,7 @@ import { type ApiInfo } from "../api";
 import { arkivReader, arkivWriter, BlockClock, type ArkivReader, type ArkivWriter, type FileRecord } from "../arkiv";
 import { type GsocKey } from "../doorbell";
 import { KeyMemory } from "../keydir";
-import { LOG_PAGE_BLOCKS, REGISTRATION_BATCH_SIZE, REORG_MARGIN, serialSends, listChildren, registrations, resolveChildren, subregistries, type ChildName, type SepoliaReader, type SepoliaWriter } from "../ens";
+import { REORG_MARGIN, serialSends, registrationPages, resolveChildren, type ChildName, type SepoliaReader, type SepoliaWriter } from "../ens";
 import { toDriveError } from "../errors";
 import { type IdentityKeys } from "../keys";
 import { Receipts, type StepSink } from "../receipts";
@@ -76,6 +76,7 @@ export class ClientCore {
    * the chain only about blocks since the last one, however old the drive is (a full scan grows by ~7,200 blocks a day).
    */
   childCache = new Map<string, { at: number; scannedTo: bigint; children: ChildName[] }>();
+  private readonly childReads = new Map<string, Promise<{ scannedTo: bigint; children: ChildName[] }>>();
   /** Public haven.eth events, shared only within one client. Never cache a wallet's current key or ownership. */
   private nameHistory?: { through: bigint; events: ChildName[] };
   /** Per folder: every account ever granted access, and the block that was scanned up to (members.holders). */
@@ -332,17 +333,8 @@ export class ClientCore {
     const through = history && history.through < latest ? history.through : latest;
     const fromBlock = history && through - REORG_MARGIN > first ? through - REORG_MARGIN : first;
     const events = history?.events.filter((event) => event.blockNumber < fromBlock) ?? [];
-    // Bound each round trip and merge in chain order, regardless of when each page arrives.
-    // A failed page discards this attempt, leaving the previous checkpoint intact.
-    for (let start = fromBlock; start <= latest;) {
-      const batch: Promise<ChildName[]>[] = [];
-      while (batch.length < REGISTRATION_BATCH_SIZE && start <= latest) {
-        const end = start + LOG_PAGE_BLOCKS - 1n;
-        batch.push(registrations(reader, registry, { fromBlock: start, toBlock: end < latest ? end : latest }));
-        start = end + 1n;
-      }
-      for (const page of await Promise.all(batch)) events.push(...page);
-    }
+    // A failed page leaves the previous checkpoint intact.
+    for (const event of await registrationPages(reader, registry, fromBlock, latest)) events.push(event);
     this.nameHistory = { through: latest, events };
     return resolveChildren(reader, registry, events, owner);
   }
@@ -351,29 +343,44 @@ export class ClientCore {
     const id = lower(registry);
     const hit = this.childCache.get(id);
     if (hit && !fresh && now() - hit.at < 30) return hit.children;
-    const client = this.sepolia();
-    const latest = await client.getBlockNumber({ cacheTime: 0 });
-    // From a few blocks before the last scan, in case the chain reorganised just behind its tip.
-    const start = BigInt(haven.driveRegistryImplBlock ?? 0);
-    const from = hit ? (hit.scannedTo - REORG_MARGIN > start ? hit.scannedTo - REORG_MARGIN : start) : start;
-    const found = await listChildren(client, registry, { fromBlock: from, toBlock: latest });
-    const byLabel = new Map((hit?.children ?? []).map((c) => [c.label, c]));
-    for (const c of found) byLabel.set(c.label, c); // a later registration of the same label wins
-    // A name seen before its folder registry was set (a create still landing) is looked up again until it has one.
-    const pending = [...byLabel.values()].filter((c) => !c.registry && !found.includes(c));
-    if (pending.length) {
-      const subs = await subregistries(client, registry, pending.map((c) => c.label));
-      pending.forEach((c, i) => byLabel.set(c.label, { ...c, registry: subs[i] ?? null }));
+    const pending = !fresh && this.childReads.get(id);
+    if (pending) return (await pending).children;
+    const keys = this.keys;
+    const read = (async () => {
+      const client = this.sepolia();
+      const latest = await client.getBlockNumber({ cacheTime: 0 });
+      const start = BigInt(haven.driveRegistryImplBlock ?? 0);
+      if (latest < start || (hit && latest < hit.scannedTo - REORG_MARGIN)) {
+        throw new DriveError("NETWORK", "Sepolia returned a stale block height.");
+      }
+      // Re-read the tip so registrations removed in a reorg don't linger in the cache.
+      const from = hit && hit.scannedTo - REORG_MARGIN > start ? hit.scannedTo - REORG_MARGIN : start;
+      const events = await registrationPages(client, registry, from, latest);
+      const before = hit?.children.filter((c) => c.blockNumber < from) ?? [];
+      const byLabel = new Map(before.map((child) => [child.label, child]));
+      const unresolved = before.filter((child) => !child.registry);
+      for (const child of await resolveChildren(client, registry, [...unresolved, ...events])) byLabel.set(child.label, child);
+      const children = [...byLabel.values()].sort((a, b) => Number(a.blockNumber - b.blockNumber));
+      return { scannedTo: latest, children };
+    })();
+    this.childReads.set(id, read);
+    try {
+      const result = await read;
+      if (this.keys === keys && this.childReads.get(id) === read) {
+        this.childCache.set(id, { at: now(), ...result });
+        this.saveSoon();
+      }
+      return result.children;
+    } finally {
+      if (this.childReads.get(id) === read) this.childReads.delete(id);
     }
-    const children = [...byLabel.values()].sort((a, b) => Number(a.blockNumber - b.blockNumber));
-    this.childCache.set(id, { at: now(), scannedTo: latest, children });
-    this.saveSoon();
-    return children;
   }
 
-  /** After this client registers a name under `registry`: the next look scans again, from where it got to. */
+  /** An in-flight scan started before this registration can no longer update the cache. */
   childrenChanged(registry: Address): void {
-    const hit = this.childCache.get(lower(registry));
+    const id = lower(registry);
+    this.childReads.delete(id);
+    const hit = this.childCache.get(id);
     if (hit) hit.at = 0;
   }
 

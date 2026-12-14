@@ -46,8 +46,7 @@ export async function entries(
   fk: FolderKeys,
   select?: "latest" | { fileId: string },
 ): Promise<FileEntry[]> {
-  const roster = (await latestRoster(ctx, folder, fk, h).catch(() => null))?.roster ?? null;
-  const byFile = new Map<string, (FileRecord & { createdAt: number })[]>();
+  const byFile = new Map<string, FolderKeys["reading"]["files"]>();
   for (const record of fk.reading.files) {
     if (typeof select === "object" && record.fileId !== select.fileId) continue;
     const revisions = byFile.get(record.fileId);
@@ -55,6 +54,12 @@ export async function entries(
     else byFile.set(record.fileId, [record]);
   }
   const out: FileEntry[] = [];
+  const needingLabels = [...byFile.values()].some((revisions) => {
+    const visible = select === "latest" ? revisions.slice(-1) : revisions;
+    return visible.some((r) => !r.zk && !isAddressEqual(r.creator, h.address));
+  });
+  // Files uploaded by this device or anonymously don't need a roster lookup to name their uploader.
+  const roster = needingLabels ? (await latestRoster(ctx, folder, fk, h).catch(() => null))?.roster ?? null : null;
   const labels = new Map<string, string>();
   // The folder's owner, read once for the whole list (it used to be read again for every uploader not in the roster).
   let ownerRead: Promise<Address> | null = null;
@@ -75,7 +80,7 @@ export async function entries(
       }
       ctx.fileCache.set(lower(record.key), { record, meta });
       const c = lower(record.creator);
-      const zk = (record as { zk?: ZkWriteInfo }).zk;
+      const zk = record.zk;
       // An anonymous entry's creator is our relayer: the proof says only "one of N writers", and only its writer can
       // tell it's theirs.
       const anonymousLabel = zk ? (madeBy(me, { scope: zk.scope.toString(), nullifier: zk.nullifier.toString() }) ? "you (anonymously)" : `anonymous writer (one of ${zk.writers})`) : null;

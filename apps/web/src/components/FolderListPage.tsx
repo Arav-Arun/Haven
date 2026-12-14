@@ -83,7 +83,7 @@ export function FolderListPage({
 }) {
   const router = useRouter();
   const now = useNow(5000);
-  const list = useLoad((c) => c.listFolders(which), [which], `folders:${which}`);
+  const list = useLoad<Folder[]>((c, show) => c.listFolders(which, show), [which], `folders:${which}`);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = query.trim().toLowerCase();
@@ -103,6 +103,7 @@ export function FolderListPage({
       </div>
 
       {list.loading && !list.data && <Skeleton />}
+      {list.loading && list.data && <p role="status" className="text-sm text-muted">Checking for more folders…</p>}
       {Boolean(list.error) && (
         <div className="flex flex-wrap items-center gap-2">
           <ErrorNote error={list.error} />

@@ -19,7 +19,7 @@ import {
   type WalletArkivClient,
 } from "@arkiv-network/sdk";
 import { rabdi } from "@arkiv-network/sdk/chains";
-import { and, asc, eq, exists, type Expression } from "@arkiv-network/sdk/query";
+import { and, asc, eq, exists, or, type Expression } from "@arkiv-network/sdk/query";
 import { addr, bytes, defineSchema, str, u64, type Schema } from "@arkiv-network/sdk/schema";
 import { DriveError, type AnonFetch, type Address, type Hex } from "@haven/types";
 import { type Account, type Chain, getAddress, hexToBytes, isHex, type Transport } from "viem";
@@ -774,19 +774,18 @@ export function listFiles(reader: ArkivReader, folder: Address): Promise<Page<Fi
 
 /** Welcome notes from the given week buckets, across all folders (the recipient tries each one locally). */
 export async function listWelcomes(reader: ArkivReader, buckets: readonly number[]): Promise<Page<WelcomeRecord>> {
-  const out: Page<WelcomeRecord> = { records: [], malformed: 0 };
-  for (const bucket of buckets) {
-    const page = await fetchAll(reader, WelcomeSchema, eq("bucket", u64(bucket)), (r) => ({
-      ...info(r),
-      folder: address(r.folder!),
-      bucket: num(r.bucket!),
-      ephemeralPub: hex(r.ephemeralPub!),
-      sealedMemberKey: blob(r.sealedMemberKey!),
-    }));
-    out.records.push(...page.records);
-    out.malformed += page.malformed;
-  }
-  return out;
+  const order = new Map([...new Set(buckets)].map((bucket, index) => [bucket, index]));
+  if (order.size === 0) return { records: [], malformed: 0 };
+  const filters = [...order.keys()].map((bucket) => eq("bucket", u64(bucket)));
+  const result = await fetchAll(reader, WelcomeSchema, filters.length === 1 ? filters[0]! : or(filters), (r) => ({
+    ...info(r),
+    folder: address(r.folder!),
+    bucket: num(r.bucket!),
+    ephemeralPub: hex(r.ephemeralPub!),
+    sealedMemberKey: blob(r.sealedMemberKey!),
+  }));
+  result.records.sort((a, b) => order.get(a.bucket)! - order.get(b.bucket)!);
+  return result;
 }
 
 export function listKeyCopies(reader: ArkivReader, folder: Address, recipient: Address): Promise<Page<KeyCopyRecord>> {

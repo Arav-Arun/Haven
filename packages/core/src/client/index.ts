@@ -67,8 +67,8 @@ class Client implements HavenClient {
   }
 
   // folders, groups and rooms
-  listFolders(parent: Address | "root" | "rooms" | "groups"): Promise<Folder[]> {
-    return folders.listFolders(this.ctx, parent);
+  listFolders(parent: Address | "root" | "rooms" | "groups", onProgress?: (folders: Folder[]) => void): Promise<Folder[]> {
+    return folders.listFolders(this.ctx, parent, onProgress);
   }
   createFolder(parent: Address | "root", displayName: string, opts?: { inherit?: boolean }): Promise<Folder> {
     return folders.createFolder(this.ctx, parent, displayName, opts);

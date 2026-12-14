@@ -15,7 +15,10 @@ function View({ folder }: { folder: Address }) {
   const view = useLoad((c) => c.publicView(folder), [folder]);
   // "What you see" only for someone signed in; a failure here (no access) just leaves that side empty.
   const mine = useLoad(
-    identity ? async (c) => ({ members: await c.listMembers(folder).catch(() => []), files: await c.listFiles(folder) }) : null,
+    identity ? async (c) => {
+      const [members, files] = await Promise.all([c.listMembers(folder).catch(() => []), c.listFiles(folder)]);
+      return { members, files };
+    } : null,
     [folder, identity],
   );
   return (

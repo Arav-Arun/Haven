@@ -481,6 +481,21 @@ export async function registrations(
   }));
 }
 
+/** Read up to three history pages at a time, then merge the results in block order. */
+export async function registrationPages(client: SepoliaReader, registry: Address, from: bigint, latest: bigint) {
+  const events: ChildName[] = [];
+  for (let start = from; start <= latest;) {
+    const pages: Promise<ChildName[]>[] = [];
+    while (pages.length < REGISTRATION_BATCH_SIZE && start <= latest) {
+      const end = start + LOG_PAGE_BLOCKS - 1n;
+      pages.push(registrations(client, registry, { fromBlock: start, toBlock: end < latest ? end : latest }));
+      start = end + 1n;
+    }
+    for (const page of await Promise.all(pages)) events.push(...page);
+  }
+  return events;
+}
+
 /** The latest registration wins, including when a name has moved to a different owner. */
 export async function listChildren(
   client: SepoliaReader,

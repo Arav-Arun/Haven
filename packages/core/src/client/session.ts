@@ -83,18 +83,22 @@ export async function signIn(ctx: ClientCore, source: SignInSource): Promise<Ide
 }
 
 export async function restore(ctx: ClientCore): Promise<Identity | null> {
-  await ctx.savedLoaded;
-  const seed = await ctx.cfg.storage.get(STORE.seed);
+  const [seed, name, root] = await Promise.all([
+    ctx.cfg.storage.get(STORE.seed),
+    ctx.cfg.storage.get(STORE.name).catch(() => null),
+    ctx.cfg.storage.get(STORE.root).catch(() => null),
+    ctx.savedLoaded,
+  ]);
   if (!seed) return null;
   const keys = deriveKeys(importSeed(seed));
   ctx.keys = keys;
-  ctx.ensName = parse<string | null>(await ctx.cfg.storage.get(STORE.name));
+  ctx.ensName = parse<string | null>(name);
   if (!ctx.ensName) {
     // No name on this device yet: it has to be looked up before the app knows who this is.
     await loadName(ctx, keys).catch(() => undefined);
     return identity(ctx);
   }
-  ctx.driveRoot = parse<Address | null>(await ctx.cfg.storage.get(STORE.root));
+  ctx.driveRoot = parse<Address | null>(root);
   // Saved before this was kept on the device: looked up once, then stored.
   if (!ctx.driveRoot) await setDriveRoot(ctx, await findRegistry(ctx.sepolia(), ctx.ensName).catch(() => null));
   // The app opens with what this device knows; the checks that need the network run behind it.

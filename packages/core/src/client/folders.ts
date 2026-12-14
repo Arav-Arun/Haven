@@ -6,7 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 
 import { compatibleImplementation, requireDeployed } from "../addresses";
 import { solveRoomPow, type RoomResponse } from "../api";
-import { createFolder as ensCreateFolder, randomLabel } from "../ens";
+import { accessOf, createFolder as ensCreateFolder, randomLabel } from "../ens";
 import { toDriveError } from "../errors";
 import { ownSealKey, roomKey } from "../keys";
 
@@ -18,9 +18,13 @@ import { holding, ownHolding, roomHolding } from "./holdings";
 import { sharedWithMe } from "./inbox";
 import { syncInherited } from "./inherit";
 
-export async function listFolders(ctx: ClientCore, parent: Address | "root" | "rooms" | "groups"): Promise<Folder[]> {
+export async function listFolders(
+  ctx: ClientCore,
+  parent: Address | "root" | "rooms" | "groups",
+  onProgress?: (folders: Folder[]) => void,
+): Promise<Folder[]> {
   const keys = ctx.requireKeys();
-  let found: { registry: Address; holding: Holding }[] = [];
+  const found: { registry: Address; holding: Holding }[] = [];
   if (parent === "rooms") {
     const rooms = requireDeployed("roomsRegistry");
     const byOwner = new Map((await ctx.children(rooms)).filter((c) => c.registry).map((c) => [lower(c.owner), c]));
@@ -53,7 +57,11 @@ export async function listFolders(ctx: ClientCore, parent: Address | "root" | "r
   const read = async ({ registry, holding: h }: { registry: Address; holding: Holding }): Promise<Folder | null> => {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await toFolder(ctx, registry, h, await readFolderSummary(ctx, registry, h));
+        const [summary, access] = await Promise.all([
+          readFolderSummary(ctx, registry, h),
+          accessOf(ctx.sepolia(undefined, h.address), registry, h.address),
+        ]);
+        return await toFolder(ctx, registry, h, summary, undefined, access);
       } catch (e) {
         if (attempt >= 2) {
           const ensName = h.ensName ?? "";
@@ -81,6 +89,7 @@ export async function listFolders(ctx: ClientCore, parent: Address | "root" | "r
       while (next < found.length) {
         const i = next++;
         folders[i] = await read(found[i]!);
+        if (onProgress && folders[i]?.version) onProgress(folders.filter((folder): folder is Folder => !!folder && folder.version > 0));
       }
     }),
   );

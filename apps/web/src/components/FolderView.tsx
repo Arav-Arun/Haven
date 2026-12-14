@@ -179,8 +179,8 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const { receipts } = useDrive();
   const now = useNow(1000);
   const info = useLoad((c) => c.getFolder(folder), [folder]);
-  const subfolders = useLoad((c) => c.listFolders(folder), [folder]);
-  const files = useLoad((c) => c.listFiles(folder), [folder]);
+  const subfolders = useLoad<Folder[]>((c, show) => c.listFolders(folder, show), [folder], "subfolders");
+  const files = useLoad((c) => c.listFiles(folder), [folder], "files");
   const [accessOpen, setAccessOpen] = useState(false);
   const showAccess = accessOpen || info.data?.kind === "group";
   const members = useLoad(showAccess ? (c) => c.listMembers(folder) : null, [folder, showAccess]);

@@ -9,6 +9,17 @@ import { makeClient, unavailableReason } from "./client";
 
 const viewCache = new Map<string, unknown>();
 const MAX_VIEWS = 24;
+let foregroundReads = 0;
+const onReadSettled = new Set<() => void>();
+
+async function foreground<T>(load: () => Promise<T>): Promise<T> {
+  foregroundReads++;
+  try {
+    return await load();
+  } finally {
+    if (--foregroundReads === 0) for (const listener of onReadSettled) listener();
+  }
+}
 
 /** Clears decrypted metadata left by older releases. */
 function clearLegacyMetadata(): void {
@@ -83,7 +94,22 @@ export function DriveProvider({ children }: { children: ReactNode }) {
   // once per account every few hours; Settings can still run it by hand.
   useEffect(() => {
     if (!client || !identity?.ensName) return;
-    void client.maintain({ background: true }).catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (foregroundReads) return;
+      timer = setTimeout(() => {
+        if (foregroundReads) return;
+        onReadSettled.delete(schedule);
+        void client.maintain({ background: true }).catch(() => undefined);
+      }, 1000);
+    };
+    onReadSettled.add(schedule);
+    schedule();
+    return () => {
+      onReadSettled.delete(schedule);
+      clearTimeout(timer);
+    };
   }, [client, identity]);
 
   const value = useMemo(
@@ -100,7 +126,11 @@ export function useDrive(): DriveState {
 }
 
 /** Loads a view and optionally keeps its last result in this tab for the signed-in account. */
-export function useLoad<T>(load: ((c: HavenClient) => Promise<T>) | null, deps: unknown[], cache?: string) {
+export function useLoad<T>(
+  load: ((c: HavenClient, show: (partial: T) => void) => Promise<T>) | null,
+  deps: unknown[],
+  cache?: string,
+) {
   const { client, identity } = useDrive();
   const owner = identity?.driveKey ?? null;
   const enabled = Boolean(client && load);
@@ -115,7 +145,11 @@ export function useLoad<T>(load: ((c: HavenClient) => Promise<T>) | null, deps: 
     if (!client || !load) return;
     let live = true;
     setResult((prev) => ({ scope, data: prev?.scope === scope ? prev.data : cached, error: null, loading: true }));
-    load(client).then(
+    const hasResult = cached !== null;
+    foreground(() => load(client, (data) => {
+      // Keep the complete previous list visible during a refresh.
+      if (live && !hasResult) setResult({ scope, data, error: null, loading: true });
+    })).then(
       (data) => {
         if (!live) return;
         if (key) {
