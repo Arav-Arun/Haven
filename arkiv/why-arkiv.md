@@ -33,7 +33,7 @@ database we run.
 
 ## Verify it
 
-- Arkiv's public endpoint returns our entities with no access key. The README has a curl command and an SDK script.
+- Arkiv's public endpoint returns our entities with no access key. See the [curl command](../README.md#verify-the-arkiv-and-swarm-integration) and [SDK script](../docs/arkiv-examples.md).
 - Example file entry:
   [`0x9277d0e0…f121de`](https://rabdi.explorer.arkiv.network/entity/0x9277d0e012d0596341591326baaea3e2c583f43b374a3baada6553daaff121de)
   shows its creator, expiry and sealed `meta`.

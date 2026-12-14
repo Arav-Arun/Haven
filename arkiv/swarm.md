@@ -20,8 +20,8 @@
 - Its folder on Sepolia:
   [`0x5Ac1BF80cFC369EdAE45f4a5c4Ca6F095E365490`](https://sepolia.etherscan.io/address/0x5Ac1BF80cFC369EdAE45f4a5c4Ca6F095E365490)
 - Its `swarmRef`:
-  [`dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b`](https://api.gateway.ethswarm.org/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b)
-  on the public Swarm gateway: exactly 4,194,304 bytes (the 4 MB bucket) of ciphertext.
+  [`dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b`](https://havenethglobal-api.fly.dev/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b)
+  through Haven’s read-only gateway. The response contains 4,194,304 bytes (4 MiB) of ciphertext.
 - Check both with no Haven code:
 
 ```bash
@@ -30,7 +30,7 @@ curl -s https://rpc.rabdi.db-chain.testnet.arkiv.network -H 'content-type: appli
 ```
 
 ```bash
-curl -s https://api.gateway.ethswarm.org/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b | wc -c
+curl -fsS https://havenethglobal-api.fly.dev/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b | wc -c
 ```
 
 ## Postage batch and Bee node
@@ -50,7 +50,7 @@ curl -s https://api.gateway.ethswarm.org/bytes/dec00d5f4228bae57f34c30f2f6c3bc38
 | Encrypt, pad, sign and upload | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `uploadEncrypted` |
 | Check the signer's role, store on Bee | [`apps/api/src/app.ts`](../apps/api/src/app.ts) | `POST /upload` → `storeOnBee` |
 | Write the Arkiv entity | [`packages/core/src/arkiv.ts`](../packages/core/src/arkiv.ts) | `fileOp` |
-| Download ciphertext | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `downloadEncrypted`, `downloadFolderBlobs` |
+| Download ciphertext | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `downloadEncrypted`, `forEachFolderBlob` |
 | Read-only gateway | [`apps/api/src/app.ts`](../apps/api/src/app.ts) | `GET /bytes/<ref>` |
 
 - `POST /upload` checks the request signature and `DriveRegistry.wasAllowed` before spending the batch.
@@ -59,7 +59,7 @@ curl -s https://api.gateway.ethswarm.org/bytes/dec00d5f4228bae57f34c30f2f6c3bc38
 ## Run one upload and one read
 
 - **Needs:** the API running with its `.env` (Bee URL, postage batch, a relayer funded with Sepolia ETH and tGLM).
-  See the README's "Run it".
+  See [API setup](../docs/setup.md#api) and set `API_URL` to the running API.
 - **Command:** `pnpm --filter @haven/core e2e`
 - **What it does:** creates a room, uploads files, writes their `haven.file` entities, then reads them back as a second
   identity.

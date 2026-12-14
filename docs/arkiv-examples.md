@@ -19,7 +19,7 @@ curl -s https://rpc.rabdi.db-chain.testnet.arkiv.network -H 'content-type: appli
 Inspect [the same entity](https://rabdi.explorer.arkiv.network/entity/0x9277d0e012d0596341591326baaea3e2c583f43b374a3baada6553daaff121de).
 Its folder is the Sepolia registry
 [`0x5Ac1BF80…5490`](https://sepolia.etherscan.io/address/0x5Ac1BF80cFC369EdAE45f4a5c4Ca6F095E365490), and its
-`swarmRef` opens as [4 MB of padded ciphertext](https://api.gateway.ethswarm.org/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b).
+`swarmRef` opens as [4 MiB of padded ciphertext](https://havenethglobal-api.fly.dev/bytes/dec00d5f4228bae57f34c30f2f6c3bc385ebc9f5bbb8ee21f547c8032df0ad6b).
 
 **Every file entry of a folder, with the SDK** (`npm i @arkiv-network/sdk viem`, then run with `npx tsx`):
 

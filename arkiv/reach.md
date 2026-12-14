@@ -11,16 +11,16 @@ People who share sensitive files with outsiders and don't want the platform, or 
 
 ## Why they would use it
 
-- **Members nobody else can identify.** Each share goes to a fresh stealth address, not the recipient's ENS name.
+- **Share by name.** The grant lists a fresh address for each share. Other activity may still link addresses.
 - **Access that ends on its own.** Roles expire on Sepolia, key copies expire on Arkiv, and files added later stay
   locked for the expired member.
-- **One new step.** An ENS name, which Haven gives away free (`you.haven.eth`) with no gas.
+- **Sponsored names.** The relayer pays the gas to register a name such as `you.haven.eth`.
 
 ## Try it today (testnets)
 
 - Website: [havenethglobal.xyz](https://havenethglobal.xyz), signing in with a wallet
-- Phone: Settings → Install the app. Android also gets "Share to Haven" in the system share sheet
-- Cost to the user: one signature. Names are sponsored, and viewers send no transactions
+- On supported phones, use the browser’s home-screen option. Android also supports sharing files into Haven.
+- New wallets sign twice to check that their signatures are consistent. Viewers send no transactions.
 
 ## Use so far
 
@@ -36,7 +36,7 @@ Live entities on Arkiv on 2026-11-07, from our own and testers' runs at the even
 | Sealed file entries (`haven.file`) | 14 | 8 |
 | Anonymous-writer joins (`haven.zkjoin`) | 11 | relayed, signed by each member |
 
-The README's queries return these rows.
+These counts are a snapshot from the event. [Query examples](../docs/arkiv-examples.md) show how to inspect records that remain available.
 
 ## Useful beyond Haven
 

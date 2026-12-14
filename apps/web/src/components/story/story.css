@@ -358,53 +358,51 @@
   padding-top: clamp(92px, 10svh, 120px);
 }
 .story-award {
-  --award-size: clamp(12px, min(1.1vw, 1.8svh), 15px);
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: .32em;
+  gap: .5em;
   margin-bottom: clamp(20px, 3.2svh, 36px);
-  font-size: var(--award-size);
-  line-height: 1.2;
+  font-size: clamp(12px, 1vw, 13px);
+  line-height: 1.25;
   white-space: nowrap;
   text-align: left;
-  border-radius: .85em;
+  border-radius: 1em;
 }
 .story-laurel {
-  width: 2.62em;
-  color: #ffdc83;
+  width: 1.85em;
   fill: currentColor;
-  filter: drop-shadow(0 1px 0 #b47925) drop-shadow(0 2px 4px rgb(57 38 12 / .18));
+  color: #ffe7af;
 }
 .story-laurel:last-child { transform: scaleX(-1); }
 .story-award-medal {
   display: flex;
   align-items: center;
-  gap: .85em;
-  padding: .68em 1.1em;
+  gap: .7em;
+  padding: .6em 1.1em;
   border-radius: inherit;
-  border: 2px solid transparent;
-  background:
-    linear-gradient(165deg, #fff 12%, #fff6dc 74%, #fffaf1) padding-box,
-    linear-gradient(115deg, #bc7924, #fff4bd 18%, #dfa038 40%, #fff4bd 72%, #b57518) border-box;
-  box-shadow: inset 0 0 0 2px #fffdf3, 0 8px 20px -7px rgb(41 50 95 / .36);
+  border: 1px solid rgb(255 255 255 / .55);
+  background: rgb(248 251 255 / .86);
+  box-shadow: 0 2px 8px rgb(34 67 120 / .08);
+  color: #415779;
+  font-weight: 500;
 }
-.story-award-medal img { width: 3em; height: auto; }
+.story-award-medal img { width: 2.45em; height: auto; }
 .story-award-medal strong {
   display: block;
-  margin-bottom: .12em;
-  font-size: 1.22em;
-  font-weight: 800;
-  letter-spacing: -.02em;
-  color: #142343;
-}
-.story-award-medal span span {
+  margin-bottom: .08em;
+  font-size: 1.1em;
   font-weight: 700;
-  color: #875313;
+  letter-spacing: -.015em;
+  color: #14294a;
 }
-@media (max-width: 380px) {
-  .story-award { --award-size: 10.5px; }
-  .story-award-medal { padding-inline: .9em; gap: .6em; }
+.story-award:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+}
+@media (max-width: 340px) {
+  .story-award { gap: .25em; }
+  .story-award-medal { padding-inline: .8em; }
 }
 @media (max-height: 700px) {
   .story-opening .story-h1 { font-size: clamp(36px, min(7.2vw, 11svh), 76px); }

@@ -64,4 +64,4 @@ Every screen is one indexed query. Nothing secret is indexed: only addresses, ra
 - Example entity: [`haven.file 0x9277d0e0…f121de`](https://rabdi.explorer.arkiv.network/entity/0x9277d0e012d0596341591326baaea3e2c583f43b374a3baada6553daaff121de)
   - Read-only with permissionless extension (`creationFlags.raw = 3`)
   - `folder` and `swarmRef` in the clear, `meta` sealed
-- The README's curl command and SDK script return it.
+- Use the [README query](../README.md#verify-the-arkiv-and-swarm-integration) or the [SDK example](../docs/arkiv-examples.md).
