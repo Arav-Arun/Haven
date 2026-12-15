@@ -18,7 +18,6 @@ import {
   canonicalJson,
   compareWithManifest,
   manifestMatches,
-  manifestPath,
   rootHashOf,
   sha256Hex,
   type ReleaseManifest,
@@ -62,11 +61,18 @@ async function pageLoads(page: string): Promise<string[]> {
   return [`${origin}/${page}`, ...refs.map((r) => new URL(r, `${origin}/${page}`).href)];
 }
 
+/** The exported file a URL on this site is served from, or null for another origin. */
+function manifestPath(url: string): string | null {
+  const u = new URL(url);
+  if (u.origin !== origin) return null;
+  return decodeURIComponent(u.pathname).slice(1).replace(/(^|\/)$/, "$1index.html");
+}
+
 /** A verifier's view: manifest path → sha256 of a fresh download, null for another origin. */
 async function hashAll(urls: string[]): Promise<Map<string, string | null>> {
   const loaded = new Map<string, string | null>();
   for (const url of urls) {
-    const path = manifestPath(url, origin);
+    const path = manifestPath(url);
     if (path === null) loaded.set(url, null);
     else loaded.set(path, sha256Hex(new Uint8Array(await (await fetch(url)).arrayBuffer())));
   }

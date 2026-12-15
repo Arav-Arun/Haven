@@ -9,33 +9,35 @@ import { Button, Dialog, ErrorNote, Skeleton } from "@haven/ui";
 import { ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLoad } from "@/lib/drive";
+import { canHide, uploadMode, type UploadMode } from "@/lib/upload-mode";
 
 /**
  * On by default: a writer joins the folder's writer group by itself the first time it opens the folder (relayed, no
  * gas), and uploads are anonymous once there are enough writers to hide among. Until then they're signed, and this
- * says so. `onReady` reports whether the next upload can be anonymous.
+ * says so. `onMode` reports how the next upload can go (null while that's being checked).
  */
 export function AnonymousUploads({
   client,
   folder,
   on,
   onChange,
-  onReady,
+  onMode,
 }: {
   client: HavenClient;
   folder: Address;
   on: boolean;
   onChange: (on: boolean) => void;
-  onReady: (ready: boolean) => void;
+  onMode: (mode: UploadMode | null) => void;
 }) {
   const state = useLoad((c) => c.anonymousWriters(folder), [folder]);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const tried = useRef<string | null>(null);
   const s = state.data;
-  const ready = !!s && s.canJoin && s.joined && s.writers >= s.minimum;
+  const ready = !!s && canHide(s);
 
-  useEffect(() => onReady(ready), [ready, onReady]);
+  const mode = uploadMode(s, Boolean(state.error));
+  useEffect(() => onMode(mode), [mode, onMode]);
 
   // Join once per folder, without asking: it's what "on by default" means.
   useEffect(() => {

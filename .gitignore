@@ -24,8 +24,6 @@ dist/
 out/
 build/
 .next/
-.output/
-.wxt/
 .vercel/
 *.tsbuildinfo
 next-env.d.ts

@@ -180,8 +180,7 @@ export interface DriveConfig {
 export type SignInSource =
   | { kind: "wallet"; address: Address; signatures: Hex[] }   // 2 signatures on the first device, else 1
   | { kind: "passkey"; prfOutput: Uint8Array }
-  | { kind: "random" }                                          // "Try it"
-  | { kind: "seed"; seed: Uint8Array };                         // extension pairing
+  | { kind: "random" };                                         // "Try it"
 
 /** An explicit direct retry for one encrypted file. The selected network stays unchanged. */
 export interface DownloadOptions {
@@ -196,7 +195,6 @@ export interface DriveClient {
   signIn(source: SignInSource): Promise<Identity>;
   restore(): Promise<Identity | null>;
   signOut(): Promise<void>;
-  exportSeed(): Promise<Uint8Array>;                 // extension pairing only
   isNameAvailable(label: string): Promise<boolean>;
   claimName(label: string): Promise<Identity>;
 
@@ -211,7 +209,6 @@ export interface DriveClient {
   listFiles(folder: Address): Promise<FileEntry[]>;
   upload(folder: Address, file: Blob, name: string, onProgress?: (fraction: number) => void): Promise<FileEntry>;
   download(file: FileEntry, options?: DownloadOptions): Promise<Blob>;
-  downloadFolder(folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>>;
   deleteFile(file: FileEntry): Promise<void>;
   listVersions(folder: Address, fileId: string): Promise<FileEntry[]>;
 
@@ -225,14 +222,11 @@ export interface DriveClient {
   /** Owner/manager housekeeping: gas top-ups, open refresh requests, renewals. Returns what it did. */
   maintain(options?: { background?: boolean }): Promise<Receipt[]>;
 
-  // links and mounts (Should)
+  // links
   createLink(file: FileEntry, expiresAt: Timestamp): Promise<ShareLink>;
   openLink(url: string): Promise<{ file: FileEntry; blob: Blob }>;
-  mount(folder: Address, label: string): Promise<void>;
 
   // transparency
   publicView(folder: Address): Promise<PublicView>;
   onReceipt(listener: (receipt: Receipt) => void): () => void;
 }
-
-export type CreateDriveClient = (config: DriveConfig) => DriveClient;

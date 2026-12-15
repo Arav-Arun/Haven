@@ -18,6 +18,30 @@ import { holding, ownHolding, roomHolding } from "./holdings";
 import { sharedWithMe } from "./inbox";
 import { syncInherited } from "./inherit";
 
+/** The user's rooms, found by their keys: room n is owned by K_room[n], and n counts up from 0. */
+async function ownRooms(ctx: ClientCore, fresh = false): Promise<{ registry: Address; holding: Holding }[]> {
+  const keys = ctx.requireKeys();
+  const byOwner = new Map((await ctx.children(requireDeployed("roomsRegistry"), fresh)).filter((c) => c.registry).map((c) => [lower(c.owner), c]));
+  const rooms: { registry: Address; holding: Holding }[] = [];
+  for (let n = 0; ; n++) {
+    const c = byOwner.get(lower(privateKeyToAccount(roomKey(keys, n)).address));
+    if (!c) break;
+    rooms.push({ registry: c.registry!, holding: roomHolding(ctx, c.registry!, n, `${c.label}.rooms.haven.eth`) });
+  }
+  if (ctx.keys === keys) await countRooms(ctx, rooms.length);
+  return rooms;
+}
+
+/**
+ * How many room keys are in use, as far as this device knows. It only goes up: the chain's log index can lag behind a
+ * room just made, and counting that room's key as free would give the next room the same key.
+ */
+async function countRooms(ctx: ClientCore, atLeast: number): Promise<number> {
+  const known = parse<number>(await ctx.cfg.storage.get(STORE.rooms)) ?? 0;
+  if (atLeast > known) await ctx.cfg.storage.set(STORE.rooms, json(atLeast));
+  return Math.max(atLeast, known);
+}
+
 export async function listFolders(
   ctx: ClientCore,
   parent: Address | "root" | "rooms" | "groups",
@@ -26,14 +50,7 @@ export async function listFolders(
   const keys = ctx.requireKeys();
   const found: { registry: Address; holding: Holding }[] = [];
   if (parent === "rooms") {
-    const rooms = requireDeployed("roomsRegistry");
-    const byOwner = new Map((await ctx.children(rooms)).filter((c) => c.registry).map((c) => [lower(c.owner), c]));
-    for (let n = 0; ; n++) {
-      const c = byOwner.get(lower(privateKeyToAccount(roomKey(keys, n)).address));
-      if (!c) break;
-      found.push({ registry: c.registry!, holding: roomHolding(ctx, c.registry!, n, `${c.label}.rooms.haven.eth`) });
-    }
-    await ctx.cfg.storage.set(STORE.rooms, json(found.length));
+    found.push(...(await ownRooms(ctx)));
   } else {
     const registry = parent === "root" || parent === "groups" ? ctx.driveRoot : getAddress(parent);
     if (!registry) return [];
@@ -172,15 +189,15 @@ async function makeFolder(ctx: ClientCore, parent: Address | "root", displayName
 export async function createRoom(ctx: ClientCore, displayName: string): Promise<Folder> {
   const keys = ctx.requireKeys();
   return ctx.receipts.run(`New room "${displayName}"`, async (step) => {
-    const existing = (await listFolders(ctx, "rooms").catch(() => [])).length;
-    const n = Math.max(existing, parse<number>(await ctx.cfg.storage.get(STORE.rooms)) ?? 0);
+    // Read from the chain every time, and stop if that fails: rooms made on another device use up keys too.
+    const n = await countRooms(ctx, (await ownRooms(ctx, true)).length);
     const key = roomKey(keys, n);
     const address = privateKeyToAccount(key).address;
     const { roomPowDifficulty } = await ctx.info();
     const nonce = await solveRoomPow(address, roomPowDifficulty);
     step({ kind: "check", label: "Proof of work for a new room", detail: `${roomPowDifficulty} bits`, ok: true });
     const room = await ctx.apiPatient<RoomResponse>("/room", { roomKey: address, nonce }, step);
-    await ctx.cfg.storage.set(STORE.rooms, json(n + 1));
+    await countRooms(ctx, n + 1);
     const h = roomHolding(ctx, getAddress(room.registry), n, room.ensName);
     await ensureGas(ctx, h, { arkiv: true }, step);
     await writeVersion(

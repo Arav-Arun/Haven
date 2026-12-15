@@ -51,7 +51,7 @@ curl -fsS https://havenethglobal-api.fly.dev/bytes/dec00d5f4228bae57f34c30f2f6c3
 | Encrypt, pad, sign and upload | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `uploadEncrypted` |
 | Check the signer's role, store on Bee | [`apps/api/src/app.ts`](../apps/api/src/app.ts) | `POST /upload` → `storeOnBee` |
 | Write the Arkiv entity | [`packages/core/src/arkiv.ts`](../packages/core/src/arkiv.ts) | `fileOp` |
-| Download ciphertext | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `downloadEncrypted`, `forEachFolderBlob` |
+| Download ciphertext | [`packages/core/src/swarm.ts`](../packages/core/src/swarm.ts) | `downloadEncrypted` |
 | Read-only gateway | [`apps/api/src/app.ts`](../apps/api/src/app.ts) | `GET /bytes/<ref>` |
 
 - `POST /upload` checks the request signature and `DriveRegistry.wasAllowed` before spending the batch.

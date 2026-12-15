@@ -180,8 +180,24 @@ export async function uploadEncrypted(
   return ref;
 }
 
-/** Enforce the limit while reading, including chunked responses and decompressed bytes. */
-async function readPadded(response: Response): Promise<Uint8Array> {
+/** How long a download may go without any data moving before it's given up (by the client, and by the API's gateway). */
+const STALL_MS = 60_000;
+
+/** A signal that aborts after STALL_MS without a call to `alive`. `stop` ends the watch. */
+export function stallWatch() {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => clearTimeout(timer);
+  const alive = () => {
+    stop();
+    timer = setTimeout(() => abort.abort(), STALL_MS);
+  };
+  alive();
+  return { signal: abort.signal, alive, stop };
+}
+
+/** Enforce the limit while reading, including chunked responses and decompressed bytes. `onChunk` runs as data arrives. */
+async function readPadded(response: Response, onChunk?: () => void): Promise<Uint8Array> {
   const invalid = () => new DriveError("UNKNOWN", "downloaded blob is not a padded Haven file");
   const length = response.headers.has("content-encoding") ? null : response.headers.get("content-length");
   const declared = length === null ? null : Number(length);
@@ -194,6 +210,7 @@ async function readPadded(response: Response): Promise<Uint8Array> {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       const end = used + value.length;
       if (end > (declared ?? MAX_UPLOAD_BYTES)) throw new DriveError("TOO_LARGE", "Swarm response exceeds its size limit");
       if (end > bytes.length) {
@@ -226,78 +243,30 @@ export async function downloadEncrypted(
   const route = httpsRoute(config, config.beeUrl, "Download from Swarm", isolationKey, options?.route);
   const unavailable = () => new DriveError(route.step.route === "anon" ? "PRIVATE_DOWNLOAD_FAILED" : "STORAGE_UNAVAILABLE");
   step(route.step);
-  let response: Response;
-  try {
-    response = await route.fetch(`${trimSlash(config.beeUrl)}/bytes/${reference.slice(2)}`, {
-      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
-      // Bound direct fetches and stalled response bodies. The private transports have their own timeouts.
-      ...(route.step.route === "direct" ? { signal: AbortSignal.timeout(60_000) } : {}),
-    });
-  } catch {
-    throw unavailable();
-  }
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
-    if (response.status === 404 || response.status === 410) throw new DriveError("STORAGE_MISSING");
-    if (response.status >= 500 || response.status === 408) throw unavailable();
-    throw httpError(response.status, "download");
-  }
+  // A slow connection may take minutes over a large file, so only a direct download that stops moving is given up.
+  // The private transports have their own timeouts.
+  const watch = route.step.route === "direct" ? stallWatch() : null;
   let bytes: Uint8Array;
   try {
-    bytes = await readPadded(response);
+    const response = await route.fetch(`${trimSlash(config.beeUrl)}/bytes/${reference.slice(2)}`, {
+      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+      ...(watch ? { signal: watch.signal } : {}),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      if (response.status === 404 || response.status === 410) throw new DriveError("STORAGE_MISSING");
+      if (response.status >= 500 || response.status === 408) throw unavailable();
+      throw httpError(response.status, "download");
+    }
+    bytes = await readPadded(response, watch?.alive);
   } catch (error) {
     if (error instanceof DriveError) throw error;
     throw unavailable();
+  } finally {
+    watch?.stop();
   }
   step({ kind: "swarm", label: "Encrypted file fetched", ref: reference, paddedBytes: bytes.length, ok: true });
   return bytes;
-}
-
-/** Apply backpressure until the consumer has finished with each encrypted file. */
-export async function forEachFolderBlob(
-  config: SwarmConfig,
-  refs: readonly Hex[],
-  consume: (ref: Hex, bytes: Uint8Array) => Promise<void> | void,
-  onProgress?: (fraction: number) => void,
-  step: StepSink = ignoreSteps,
-  isolationKey?: string,
-  concurrency = 3,
-): Promise<void> {
-  const unique = [...new Set(refs.map(normalizeRef))];
-  let next = 0;
-  let done = 0;
-  let stopped = false;
-  onProgress?.(unique.length === 0 ? 1 : 0);
-  async function worker() {
-    while (!stopped && next < unique.length) {
-      const ref = unique[next++]!;
-      try {
-        const bytes = await downloadEncrypted(config, ref, step, isolationKey);
-        if (stopped) return;
-        await consume(ref, bytes);
-        if (!stopped) onProgress?.(++done / unique.length);
-      } catch (error) {
-        stopped = true;
-        throw error;
-      }
-    }
-  }
-  const count = Math.min(3, unique.length, Math.max(1, Math.floor(concurrency) || 1));
-  await Promise.all(Array.from({ length: count }, worker));
-}
-
-/** Compatibility helper for callers that explicitly need all ciphertext in memory. */
-export async function downloadFolderBlobs(
-  config: SwarmConfig,
-  refs: readonly Hex[],
-  onProgress?: (fraction: number) => void,
-  step: StepSink = ignoreSteps,
-  isolationKey?: string,
-  concurrency = 3,
-): Promise<Map<Hex, Uint8Array>> {
-  const out = new Map<Hex, Uint8Array>();
-  await forEachFolderBlob(config, refs, (ref, bytes) => { out.set(ref, bytes); }, onProgress, step, isolationKey, concurrency);
-  return out;
 }
 
 // ---------------------------------------------------------------- server side (apps/api)

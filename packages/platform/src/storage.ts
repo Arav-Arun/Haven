@@ -109,38 +109,3 @@ export function createWebStorage(opts: { dbName?: string; idb?: IDBFactory } = {
     },
   };
 }
-
-/** The subset of chrome.storage we use, so we don't depend on @types/chrome. */
-interface ChromeStorageArea {
-  get(keys: string): Promise<Record<string, unknown>>;
-  set(items: Record<string, unknown>): Promise<void>;
-  remove(keys: string): Promise<void>;
-}
-
-const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
-const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-/**
- * Extension store. Session storage (default) lives in memory and is cleared when the browser
- * closes. `persist: true` uses local storage so the user stays signed in, at the cost of keys
- * sitting on disk in the browser profile.
- */
-export function createExtensionStorage(opts: { persist?: boolean; area?: ChromeStorageArea } = {}): KeyValueStore {
-  const chromeGlobal = (globalThis as unknown as { chrome?: { storage: { session: ChromeStorageArea; local: ChromeStorageArea } } })
-    .chrome;
-  const area = opts.area ?? (opts.persist ? chromeGlobal?.storage.local : chromeGlobal?.storage.session);
-  if (!area) throw new Error("chrome.storage is not available here");
-  const prefix = "haven:";
-  return {
-    async get(key) {
-      const v = (await area.get(prefix + key))[prefix + key];
-      return typeof v === "string" ? fromB64(v) : null;
-    },
-    async set(key, value) {
-      await area.set({ [prefix + key]: toB64(value) });
-    },
-    async delete(key) {
-      await area.remove(prefix + key);
-    },
-  };
-}

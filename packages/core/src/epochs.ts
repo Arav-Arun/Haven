@@ -131,17 +131,6 @@ export function epochIndexForUntil(schedule: EpochSchedule, until: Timestamp | n
   return Math.min(i, EPOCHS);
 }
 
-/** The key to put in a member's key copy for this version, or null if they get none. */
-export function epochKeyFor(
-  head: EpochKey,
-  schedule: EpochSchedule,
-  until: Timestamp | null,
-): EpochKey | null {
-  const index = epochIndexForUntil(schedule, until);
-  if (index === null) return null;
-  return { index, key: deriveEpochKey(head, index) };
-}
-
 /**
  * Read rule: an entry claiming `epoch` but created at `createdAt` is plausible only if the claim is within one epoch
  * of the creation time. That stops back-dating a write into an epoch an expired member still holds.

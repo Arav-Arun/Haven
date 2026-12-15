@@ -1,12 +1,14 @@
 // Add-ons F1–F4: the pure rules (no network). Live behaviour is covered by scripts/e2e.ts once deployed.
 
 import type { Address, Hex } from "@haven/types";
-import { bytesToHex, hexToBytes, namehash, toHex } from "viem";
+import { bytesToHex, hexToBytes, namehash, toHex, zeroAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { describe, expect, it } from "vitest";
 
 import { type DeviceRecord, type KeyLogRecord, type RebuildRecord, type ReleaseRecord, type UnreleaseRecord } from "../src/arkiv";
+import type { ClientCore } from "../src/client/core";
+import { readKeyLog } from "../src/client/keylog";
 import { utf8 } from "../src/crypto";
 import {
   cacAddress,
@@ -20,6 +22,7 @@ import {
   signRing,
   spanOf,
 } from "../src/doorbell";
+import { writerCount, type SepoliaReader } from "../src/ens";
 import { chainHead, deriveEpochKey } from "../src/epochs";
 import {
   checkDevices,
@@ -40,14 +43,13 @@ import {
   buildManifest,
   compareWithManifest,
   manifestMatches,
-  manifestPath,
   matchingRebuilds,
   releaseTypedData,
   rootHashOf,
   trustedReleases,
   unreleaseTypedData,
 } from "../src/release";
-import { overCap, planSync, type SubtreeHolder } from "../src/subtree";
+import { overCap, planSync, readHolder, type SubtreeHolder } from "../src/subtree";
 import { memoryStore } from "../src/transport";
 import { FINGERPRINT_WORDS } from "../src/words";
 
@@ -181,6 +183,13 @@ describe("F1 key log", () => {
   });
 });
 
+it("counts a folder's writers from the contract's role counts", async () => {
+  const WRITE = 1n << 44n;
+  const folder = (counts: bigint) => ({ readContract: async () => [counts, 15n * WRITE] }) as unknown as SepoliaReader;
+  expect(await writerCount(folder(WRITE), zeroAddress)).toBe(1);
+  expect(await writerCount(folder(3n * WRITE), zeroAddress)).toBe(3);
+});
+
 describe("F2 subtree sync", () => {
   const holder = (name: string, controller: Address, hasKey = true): SubtreeHolder => ({ name, controller, key: hasKey ? compressKey(pubOf(generatePrivateKey())) : null });
   const a1 = privateKeyToAccount(generatePrivateKey()).address;
@@ -230,6 +239,48 @@ describe("F2 subtree sync", () => {
     expect(plan.add).toEqual([rotated]);
     // rosters written before keys were recorded are left as they are
     expect(planSync(rule, [member("priya.acme.eth", a1)], [rotated]).remove).toEqual([]);
+  });
+
+  it("keeps a member whose name or key couldn't be read, and removes one whose name is gone", async () => {
+    const priya = member("priya.haven.eth", a1, "haven.eth");
+    const haven = { ...rule, parent: "haven.eth" };
+    const key = compressKey(pubOf(generatePrivateKey()));
+    const sepolia = (registry: Address, owner: () => Address) =>
+      ({ readContract: async ({ functionName }: { functionName: string }) => (functionName === "findExactRegistry" ? registry : owner()) }) as unknown as SepoliaReader;
+    const down = () => { throw new Error("RPC unavailable"); };
+    const sync = async (client: SepoliaReader, keyOf: () => Promise<{ key: Hex | null }>, r = haven) => {
+      const found = await readHolder(client, "priya.haven.eth", keyOf);
+      return planSync(r, [priya], found ? [found] : []);
+    };
+    const nothing = { add: [], remove: [] };
+
+    expect(await sync(sepolia(a2, down), async () => ({ key }))).toEqual(nothing);
+    expect(await sync(sepolia(a2, () => a1), async () => down())).toEqual(nothing);
+    expect(await sync(sepolia(a2, () => a1), async () => ({ key }))).toEqual(nothing);
+    // Gone for certain, or excluded by the owner: removed, even if the lookup fails.
+    expect((await sync(sepolia(zeroAddress, down), async () => ({ key }))).remove).toEqual([priya]);
+    expect((await sync(sepolia(a2, down), async () => ({ key }), { ...haven, excluded: ["priya.haven.eth"] })).remove).toEqual([priya]);
+  });
+
+  it("reports a key log it can't check as a failure, not as a name without a key", async () => {
+    const query = { from: () => query, where: () => query, orderBy: () => query, limit: () => query, offset: () => query, fetch: async () => ({ entities: [], skipped: 0 }) };
+    const ctx = {
+      keyLogReads: new Map(),
+      sepolia: () => ({ readContract: async () => { throw new Error("RPC unavailable"); } }),
+      arkiv: () => ({ select: () => query }),
+    } as unknown as ClientCore;
+    await expect(readKeyLog(ctx, "priya.haven.eth")).rejects.toThrow("RPC unavailable");
+
+    // The controller answers but the haven.key record doesn't: it must not pass as a name without a record.
+    const noRecord = {
+      ...ctx,
+      sepolia: () => ({
+        readContract: async ({ functionName }: { functionName: string }) => (functionName === "findExactRegistry" ? a2 : a1),
+        request: async () => { throw new Error("record unavailable"); },
+        getEnsText: async () => { throw new Error("record unavailable"); },
+      }),
+    } as unknown as ClientCore;
+    await expect(readKeyLog(noRecord, "priya.haven.eth")).rejects.toThrow("haven.key of priya.haven.eth");
   });
 
   it("records the shared key in the sealed roster", async () => {
@@ -309,7 +360,8 @@ describe("F4 doorbells", () => {
     const ring = await signRing(g, payload);
     expect(await checkRing(ring)).toBe(true);
     expect(await checkRing({ ...ring, owner: privateKeyToAccount(generatePrivateKey()).address })).toBe(false);
-    expect(await checkRing({ ...ring, data: `${ring.data.slice(0, -2)}00` as Hex })).toBe(false);
+    const otherByte = ring.data.endsWith("00") ? "01" : "00";
+    expect(await checkRing({ ...ring, data: `${ring.data.slice(0, -2)}${otherByte}` as Hex })).toBe(false);
     // BMT: a known vector, an all-zero 4096-byte payload with span 0 (same as bee-js's makeChunkedFile of no data)
     expect(cacAddress(spanOf(0), new Uint8Array(0))).toBe("0xb34ca8c22b9e982354f9c7f50b470d66db428d880c8a904d5fe4ec9713171526");
   });
@@ -344,15 +396,6 @@ describe("F3 release manifests", () => {
     expect(manifestMatches(utf8(JSON.stringify({ ...m, version: "2" })), rootHashOf(m))).toBeNull();
   });
 
-  it("maps page URLs to exported files", () => {
-    const o = "https://app.haven.test";
-    expect(manifestPath(`${o}/`, o)).toBe("index.html");
-    expect(manifestPath(`${o}/drive/?x=1#y`, o)).toBe("drive/index.html");
-    expect(manifestPath(`${o}/u`, o)).toBe("u/index.html");
-    expect(manifestPath(`${o}/_next/static/a.js`, o)).toBe("_next/static/a.js");
-    expect(manifestPath("https://other.test/a.js", o)).toBeNull();
-  });
-
   it("trusts only R's releases, not revoked ones, and counts independent rebuilds", async () => {
     const R = generatePrivateKey();
     const signer = privateKeyToAccount(R).address;
@@ -374,4 +417,3 @@ describe("F3 release manifests", () => {
     expect(matchingRebuilds(rebuilds, signer)).toBe(1);
   });
 });
-

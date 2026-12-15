@@ -148,23 +148,17 @@ export function FileRows({
 export function FolderHeader({
   folder,
   now,
-  badge,
   children,
 }: {
   folder: Folder;
   now: Timestamp;
-  /** Sits beside the title (the live-updates pill). */
-  badge?: ReactNode;
   children?: ReactNode;
 }) {
   const chip = "inline-flex items-center gap-1.5 rounded-md bg-action-soft px-2.5 py-1 text-action";
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="min-w-0 truncate">{folder.displayName}</h1>
-          {badge}
-        </div>
+        <h1 className="truncate">{folder.displayName}</h1>
         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[13px] text-muted">
           {folder.kind === "room" && <span className={chip}>Private room</span>}
           {folder.kind === "group" && (

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { crc32, makeZip, writeZip } from "../src/zip";
+import { crc32, writeZip, zipBlob } from "../src/zip";
 
 describe("zip", () => {
   it("computes the standard CRC-32", () => {
@@ -28,12 +28,15 @@ describe("zip", () => {
   });
 
   it("writes an archive that unzip accepts, with unique, safe names", async () => {
-    const files = new Map<string, Blob>([
-      ["report.pdf", new Blob(["%PDF-1.4 a"])],
-      ["../escape.txt", new Blob(["x"])],
-      ["notes ✓.txt", new Blob(["unicode name"])],
-    ]);
-    const zip = await makeZip(files);
+    async function* content(text: string) {
+      yield new TextEncoder().encode(text);
+    }
+    async function* files() {
+      yield { name: "report.pdf", chunks: content("%PDF-1.4 a") };
+      yield { name: "../escape.txt", chunks: content("x") };
+      yield { name: "notes ✓.txt", chunks: content("unicode name") };
+    }
+    const zip = await zipBlob(files());
     const dir = mkdtempSync(join(tmpdir(), "haven-zip-"));
     const path = join(dir, "t.zip");
     writeFileSync(path, new Uint8Array(await zip.arrayBuffer()));

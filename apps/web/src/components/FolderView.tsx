@@ -31,8 +31,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { config } from "@/lib/config";
 import { FileTransferError } from "./FileTransferError";
+import { LoadError } from "./LoadError";
 import { useDrive, useLoad } from "@/lib/drive";
 import { AnonymousUploads, ProofDialog } from "./AnonymousUploads";
+import type { UploadMode } from "@/lib/upload-mode";
 
 /** The padded size anyone can see for an upload, read from its Swarm receipt step. */
 function paddedFor(receipts: Receipt[], ref: string): number | undefined {
@@ -207,6 +209,8 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const [live, setLive] = useState<LiveStatus | null>(null);
   const reloaders = useRef({ files, members, info, rules });
   reloaders.current = { files, members, info, rules };
+  /** Counts changes to who has access, so the upload mode is checked again after each. */
+  const [accessChanges, setAccessChanges] = useState(0);
   useEffect(() => {
     setLive(null);
     return client.subscribe(
@@ -216,6 +220,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
         if (e.type === "file") r.files.reload();
         if (e.type === "member") (r.members.reload(), r.rules.reload());
         if (e.type === "rotation" || e.type === "refresh") (r.info.reload(), r.files.reload(), r.members.reload());
+        if (e.type !== "file") setAccessChanges((n) => n + 1);
       },
       setLive,
     );
@@ -224,7 +229,8 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const [shareTarget, setShareTarget] = useState<FileEntry | "folder" | null>(null);
   const [chooseFile, setChooseFile] = useState(false);
   const [uploadOptionsOpen, setUploadOptionsOpen] = useState(false);
-  const [signedFiles, setSignedFiles] = useState<File[] | null>(null);
+  /** Files chosen but not queued yet: waiting for the upload mode, or for the user to agree to sign them. */
+  const [chosen, setChosen] = useState<File[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const uploadQueue = useRef<Promise<void>>(Promise.resolve());
   const groups = useLoad(shareOpen ? (c) => c.listFolders("groups") : null, [shareOpen]);
@@ -242,7 +248,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const downloadRequest = useRef(0);
   // Anonymous uploads are on by default; they apply once the folder has enough writers to hide among.
   const [anonymous, setAnonymous] = useState(true);
-  const [anonReady, setAnonReady] = useState(false);
+  const [uploadMode, setUploadMode] = useState<UploadMode | null>(null);
   const [proofOf, setProofOf] = useState<FileEntry | null>(null);
   const enqueueFiles = useCallback((list: File[], anonymously: boolean) => {
     const batch = list.map((file) => ({ id: crypto.randomUUID(), file }));
@@ -267,10 +273,12 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
     });
   }, [client, folder]);
 
-  const onFiles = (list: File[]) => {
-    if (anonymous && !anonReady) setSignedFiles(list);
-    else enqueueFiles(list, anonymous && anonReady);
-  };
+  const askToSign = chosen.length > 0 && anonymous && uploadMode === "too-few";
+  useEffect(() => {
+    if (!chosen.length || (anonymous && (uploadMode === null || uploadMode === "too-few"))) return;
+    enqueueFiles(chosen, anonymous && uploadMode === "anonymous");
+    setChosen([]);
+  }, [chosen, anonymous, uploadMode, enqueueFiles]);
 
   const open = async (file: FileEntry, options?: DownloadOptions) => {
     const pending = { file, blob: null, error: null };
@@ -293,9 +301,8 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
     }
   };
 
-  if (info.error) return <ErrorNote error={info.error} />;
   const f = info.data;
-  if (!f) return <Skeleton />;
+  if (!f) return info.error ? <LoadError title="This folder didn't load" error={info.error} retry={info.reload} /> : <Skeleton />;
   const role = f.myAccess?.role;
   const canWrite = role === "owner" || role === "manager" || role === "editor";
   const canManage = role === "owner" || role === "manager";
@@ -311,6 +318,9 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
       >
         <ArrowLeft size={16} aria-hidden /> Back
       </Link>
+
+      {/* A refresh that fails leaves the folder as it was last read, rather than taking the page away. */}
+      <LoadError error={info.error} retry={info.reload} />
 
       <FolderHeader folder={f} now={now}>
         {canWrite && f.kind !== "group" && (
@@ -392,16 +402,17 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
       {canWrite && f.kind !== "group" && (
         <>
           <div hidden={!uploadOptionsOpen}>
-            <AnonymousUploads client={client} folder={folder} on={anonymous} onChange={setAnonymous} onReady={setAnonReady} />
+            <AnonymousUploads key={accessChanges} client={client} folder={folder} on={anonymous} onChange={setAnonymous} onMode={setUploadMode} />
             <div className="mt-2 flex items-center justify-between"><LiveBadge status={live} /><Button variant="quiet" onClick={() => setUploadOptionsOpen(false)}>Close upload options</Button></div>
           </div>
           <UploadDropzone
             picker={picker}
-            onFiles={onFiles}
+            onFiles={(list) => setChosen((files) => [...files, ...list])}
             uploads={uploads.map((u) => ({ ...u, paddedBytes: u.ref ? paddedFor(receipts, u.ref) : undefined }))}
             disabled={f.refreshPending}
             disabledReason="Uploads are paused until the keys are refreshed."
           />
+          {chosen.length > 0 && !askToSign && <p role="status" className="text-sm text-muted">Checking who can write here before uploading…</p>}
         </>
       )}
 
@@ -536,14 +547,14 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
           </ul>
         </Dialog>
       )}
-      {signedFiles && (
-        <Dialog open onClose={() => setSignedFiles(null)} title="Anonymous upload unavailable">
+      {askToSign && (
+        <Dialog open onClose={() => setChosen([])} title="Anonymous upload unavailable">
           <p className="text-sm text-muted">Anonymous uploads need enough active writers. You can wait, or upload these files with your member address visible.</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="quiet" onClick={() => setSignedFiles(null)}>Cancel</Button>
+            <Button variant="quiet" onClick={() => setChosen([])}>Cancel</Button>
             <Button variant="primary" onClick={() => {
-              enqueueFiles(signedFiles, false);
-              setSignedFiles(null);
+              enqueueFiles(chosen, false);
+              setChosen([]);
             }}>Upload with my address</Button>
           </div>
         </Dialog>
@@ -561,6 +572,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
           onShare={async (recipient, opts) => {
             const m = await client.share(folder, recipient, opts);
             members.reload();
+            setAccessChanges((n) => n + 1);
             return m;
           }}
           lookupKey={client.lookupKey.bind(client)}

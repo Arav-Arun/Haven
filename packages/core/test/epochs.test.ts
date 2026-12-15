@@ -8,7 +8,6 @@ import {
   epochAt,
   epochEnd,
   epochIndexForUntil,
-  epochKeyFor,
   EpochKeyChain,
   EPOCHS,
   epochSecondsFor,
@@ -106,9 +105,6 @@ describe("epoch maths", () => {
     expect(epochIndexForUntil(s, s.t0 + 60)).toBe(0);
     expect(epochIndexForUntil(s, s.t0 + 119)).toBe(0);
     expect(epochIndexForUntil(s, s.t0 + 10 ** 9)).toBe(EPOCHS);
-    const head = chainHead(new Uint8Array(32).fill(7));
-    expect(epochKeyFor(head, s, s.t0 + 30)).toBeNull();
-    expect(epochKeyFor(head, s, s.t0 + 125)).toEqual({ index: 1, key: deriveEpochKey(head, 1) });
   });
 
   it("epochAt, exhaustion, and the read rule against back-dating", () => {

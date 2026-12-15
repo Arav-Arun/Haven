@@ -1,5 +1,5 @@
-import { doorbellTopic, haven, MAX_UPLOAD_BYTES, mineGsocKey, sealDoorbell, sha256, signRing, signUpload, uploadHeaders, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
-import { toHex, toEventSelector } from "viem";
+import { compressKey, doorbellTopic, driveRegistryAbi, haven, keyLogTypedData, MAX_UPLOAD_BYTES, mineGsocKey, NONE, sealDoorbell, sha256, signRing, solveRoomPow, signUpload, uploadHeaders, ZK_ARTIFACTS, zkIdentity, zkJoinTypedData } from "@haven/core";
+import { encodeFunctionData, pad, toHex, toEventSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -142,6 +142,41 @@ describe("api", () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("NOT_AUTHORIZED");
   });
 
+  it("calls an unreadable request the caller's mistake", async () => {
+    for (const path of ["/keylog", "/claim", "/room", "/drip", "/sepolia-rpc", "/arkiv-rpc", "/zk/join", "/zk/file"]) {
+      for (const body of ["{not json", "null", "7"]) {
+        const res = await api.app.request(path, { method: "POST", body });
+        expect(res.status, `${path} ${body}`).toBe(400);
+      }
+    }
+  });
+
+  it("answers 503 for an outage, and never repeats a provider's address or key", async () => {
+    const down = createApi({ ...testEnv, SEPOLIA_RPC_URL: "http://127.0.0.1:9/secret-key" });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const member = privateKeyToAccount(generatePrivateKey());
+      const folder = member.address;
+      const commitment = zkIdentity(generatePrivateKey(), folder).commitment.toString();
+      const sig = await member.signTypedData(zkJoinTypedData({ folder, member: folder, commitment }));
+      const requests: [string, unknown][] = [
+        ["/arkiv-rpc", { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }],
+        ["/sepolia-rpc", { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }],
+      ];
+      for (const [path, body] of requests) {
+        const res = await down.app.request(path, { method: "POST", body: JSON.stringify(body) });
+        const text = await res.text();
+        expect(res.status, path).toBe(503);
+        expect(text).not.toMatch(/127\.0\.0\.1|secret-key|test-only/);
+      }
+      const join = await down.app.request("/zk/join", { method: "POST", body: JSON.stringify({ folder, member: folder, commitment, sig }) });
+      expect(await join.text()).not.toMatch(/127\.0\.0\.1|secret-key/);
+    } finally {
+      logged.mockRestore();
+      down.close();
+    }
+  });
+
   it("stops reading an upload past the size limit, declared or not", async () => {
     const tooBig = new Uint8Array(MAX_UPLOAD_BYTES + 1);
     const res = await api.app.request("/upload", { method: "POST", body: tooBig });
@@ -179,6 +214,60 @@ describe("api", () => {
     expect((await post("/keylog", { type: "entry", entry, sig: "0x00" })).status).toBe(403); // not a normalized name
     expect((await post("/keylog", { type: "entry", entry: { ...entry, ensName: "alice.haven.eth" }, sig: "0x00" })).status).toBe(403); // bad signature
     expect((await post("/keylog", { type: "nonsense" })).status).toBe(403);
+  });
+
+  it("lets a room be asked for again after an outage, and sends its first gas once", async () => {
+    const down = createApi({ ...testEnv, ARKIV_RPC_URL: "http://arkiv.test" });
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, init) => {
+      if (!String(target instanceof Request ? target.url : target).includes("arkiv.test")) throw new TypeError("fetch failed");
+      const { id } = JSON.parse(String(init?.body));
+      return Response.json({ jsonrpc: "2.0", id, error: { code: -32000, message: "unavailable" } });
+    });
+    const toArkiv = () => upstream.mock.calls.filter(([target]) => String(target instanceof Request ? target.url : target).includes("arkiv.test")).length;
+    const roomKey = privateKeyToAccount(generatePrivateKey()).address;
+    const ask = async () => (await down.app.request("/room", { method: "POST", body: JSON.stringify({ roomKey, nonce: await solveRoomPow(roomKey, 16) }) })).status;
+    try {
+      expect(await ask()).toBe(503);
+      expect(toArkiv()).toBeGreaterThan(0);
+      upstream.mockClear();
+      expect(await ask()).toBe(503); // not 429: nothing was sent, so the first try didn't count
+      expect(toArkiv()).toBe(0);
+    } finally {
+      upstream.mockRestore();
+      down.close();
+    }
+  }, 20_000);
+
+  it("doesn't let requests signed by someone else use up a name's key-log entries", async () => {
+    const owner = privateKeyToAccount(generatePrivateKey());
+    const stranger = privateKeyToAccount(generatePrivateKey());
+    const driveOwner = encodeFunctionData({ abi: driveRegistryAbi, functionName: "driveOwner" });
+    const gateway = createApi({ ...testEnv, ARKIV_RPC_URL: "http://arkiv.test" });
+    let readLog = false;
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, init) => {
+      const { id, params } = JSON.parse(String(init?.body));
+      if (String(target instanceof Request ? target.url : target).includes("arkiv.test")) {
+        readLog = true;
+        throw new TypeError("fetch failed");
+      }
+      return Response.json({ jsonrpc: "2.0", id, result: pad(params[0].data === driveOwner ? owner.address : haven.appRegistry!) });
+    });
+    const publish = async (signer: typeof owner) => {
+      const entry = { ensName: "alice.haven.eth", seq: 0, kind: "publish" as const, spendingPublicKey: compressKey(owner.publicKey), devicePublicKey: NONE, prevEntryKey: NONE };
+      const sig = await signer.signTypedData(keyLogTypedData(entry));
+      return gateway.app.request("/keylog", { method: "POST", body: JSON.stringify({ type: "entry", entry, sig }) });
+    };
+    try {
+      for (let i = 0; i < 31; i++) expect((await publish(stranger)).status).toBe(403);
+      expect(readLog).toBe(false);
+      const accepted = await publish(owner);
+      expect(accepted.status).toBe(503);
+      expect(await accepted.text()).not.toContain("arkiv.test");
+      expect(readLog).toBe(true); // accepted as the owner's, and on to the log itself
+    } finally {
+      upstream.mockRestore();
+      gateway.close();
+    }
   });
 
   it("has doorbells off when DOORBELL_PROXIMITY is empty, and refuses forged rings when on", async () => {
@@ -262,41 +351,37 @@ describe("anonymous writes (add-on Z1)", () => {
     expect((await post("/zk/file", { ...entry, fileId: "../x" })).status).toBe(403);
   });
 
-  it("sends Arkiv calls to the fallback when the keyed endpoint's quota is used up", async () => {
+  it("sends Arkiv calls to the fallback when the keyed endpoint can't answer, but never sends a write twice", async () => {
+    const urlOf = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const stub = (status: number, body: string) =>
       new Promise<Server>((ok) => {
         const server = createServer((_, res) => res.writeHead(status, { "content-type": "application/json" }).end(body));
         server.listen(0, "127.0.0.1", () => ok(server));
       });
-    const url = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
     const exhausted = await stub(429, '{"error":"QUOTA_EXCEEDED"}');
+    const broken = await stub(502, "bad gateway");
     const fallback = await stub(200, '{"jsonrpc":"2.0","id":1,"result":"0x76edaf"}');
-    const withFallback = createApi(
-      readEnv({
-        SEPOLIA_RPC_URL: "http://127.0.0.1:9",
-        RELAYER_PRIVATE_KEY: relayerKey,
-        ARKIV_RPC_URL: url(exhausted),
-        ARKIV_ACCESS_KEY: "test-only",
-        ARKIV_FALLBACK_RPC_URL: url(fallback),
-        BEE_URL: "http://127.0.0.1:9",
-        ROOM_POW_DIFFICULTY: "16",
-        DRIP_SEPOLIA_WEI: "1",
-        DRIP_ARKIV_WEI: "1",
-        DRIP_BATCH_SECONDS: "600",
-      }),
-    );
+    const ask = async (arkivUrl: string, method: string) => {
+      const gateway = createApi({ ...testEnv, ARKIV_RPC_URL: arkivUrl, ARKIV_FALLBACK_RPC_URL: urlOf(fallback) });
+      try {
+        const res = await gateway.app.request("/arkiv-rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }) });
+        return res.status;
+      } finally {
+        gateway.close();
+      }
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const res = await withFallback.app.request("/arkiv-rpc", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-      });
-      expect(res.status).toBe(200);
-      expect(((await res.json()) as { result: string }).result).toBe("0x76edaf");
+      for (const endpoint of [urlOf(exhausted), urlOf(broken), "http://127.0.0.1:9"]) {
+        expect(await ask(endpoint, "eth_chainId"), endpoint).toBe(200);
+      }
+      // 429 means it was refused, so it's safe to send elsewhere. After anything else it may have gone through.
+      expect(await ask(urlOf(exhausted), "eth_sendRawTransaction")).toBe(200);
+      expect(await ask(urlOf(broken), "eth_sendRawTransaction")).toBe(502);
+      expect(await ask("http://127.0.0.1:9", "eth_sendRawTransaction")).toBe(503);
     } finally {
-      withFallback.close();
-      exhausted.close();
-      fallback.close();
+      logged.mockRestore();
+      for (const server of [exhausted, broken, fallback]) server.close();
     }
   });
 });

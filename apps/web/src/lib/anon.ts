@@ -37,7 +37,6 @@ export function getAnon(): AnonFetch {
   const n = selectedNetwork();
   const bootstrapRpcUrl = n === "off" ? undefined : NETWORKS[n].chainId === 1 ? config.mainnetRpcUrl : config.sepoliaRpcUrl;
   instance = createAnonFetch({
-    platform: "web",
     network: n,
     bootstrapRpcUrl,
     // Versioned: browsers that loaded this page before 7 Nov kept it with headers that forbade framing it, and a

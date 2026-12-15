@@ -99,7 +99,7 @@ live.ts          F4, Swarm doorbells for live updates, with polling as the fallb
 inbox.ts         Shared with me: find the welcome notes addressed to my keys
 renewal.ts       renew what must outlive Arkiv's ~182-day limit, never a guest's time-limited records
 maintain.ts      housekeeping, run in the background when the app opens
-links.ts         expiring share links and mounts
+links.ts         expiring share links
 public-view.ts   everything anyone can see about a folder, with no keys
 ```
 
@@ -124,7 +124,7 @@ the layers above it:
 | Key | Comes from | Signs |
 |---|---|---|
 | W (main wallet) | the user's wallet | sign-in message, twice on first use to check repeatability. Holds administrative roles on named drives |
-| K (drive key) | derived from the sign-in signature | own folders, groups, links, mounts; receives API gas drips |
+| K (drive key) | derived from the sign-in signature | own folders, groups, links; receives API gas drips |
 | K_room[n] | derived from the seed, index n | one room each, without publishing the main wallet as its owner |
 | S (stealth) | derived per share from the recipient's public key | the member's own writes in that folder; funded by the sharer |
 

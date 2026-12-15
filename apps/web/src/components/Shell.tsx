@@ -79,7 +79,6 @@ export function Shell({ children }: { children: ReactNode }) {
         active: path === n.href || path.startsWith(`${n.href}/`),
       }))}
       Link={Link}
-      status={null}
       account={who}
       signOut={identity && <SignOutButton />}
       actions={

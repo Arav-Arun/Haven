@@ -1,6 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { createExtensionStorage, createMemoryStorage, createWebStorage } from "../src";
+import { createMemoryStorage, createWebStorage } from "../src";
 
 const bytes = (...n: number[]) => new Uint8Array(n);
 
@@ -71,18 +71,5 @@ describe("storage adapters", () => {
     await store.set("old", bytes(6));
     expect((await request(values().get("old"))).version).toBe(2);
     expect(await store.get("old")).toEqual(bytes(6));
-  });
-
-  it("extension store uses the given chrome.storage area", async () => {
-    const data: Record<string, unknown> = {};
-    const area = {
-      get: async (k: string) => ({ [k]: data[k] }),
-      set: async (items: Record<string, unknown>) => void Object.assign(data, items),
-      remove: async (k: string) => void delete data[k],
-    };
-    const s = createExtensionStorage({ area });
-    await s.set("seed", bytes(1, 255));
-    expect(await s.get("seed")).toEqual(bytes(1, 255));
-    expect(Object.keys(data)).toEqual(["haven:seed"]);
   });
 });

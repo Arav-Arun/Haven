@@ -5,7 +5,7 @@ import type { AnonFetch, AnonStatus, ReceiptStep } from "@haven/types";
 import fc from "fast-check";
 import { getAddress, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { arkivEndpoint, expiryAt, weekBucket, WEEK_SECONDS } from "../src/arkiv";
 import { randomBytes } from "../src/crypto";
@@ -25,10 +25,7 @@ import {
 } from "../src/records";
 import {
   downloadEncrypted,
-  downloadFolderBlobs,
-  forEachFolderBlob,
   MAX_UPLOAD_BYTES,
-  normalizeRef,
   signUpload,
   uploadEncrypted,
   uploadHeaders,
@@ -225,11 +222,6 @@ describe("swarm client", () => {
     const direct = { apiUrl: base, beeUrl: base, anon: anon(false) };
     expect(await downloadEncrypted(direct, ref, (s) => directSteps.push(s))).toEqual(blob);
     expect(directSteps[0]).toMatchObject({ kind: "route", route: "direct", network: "nym" });
-
-    const progress: number[] = [];
-    const all = await downloadFolderBlobs(direct, [ref, ref.toUpperCase().replace("0X", "0x") as `0x${string}`], (p) => progress.push(p));
-    expect([...all.keys()]).toEqual([normalizeRef(ref)]);
-    expect(progress.at(-1)).toBe(1);
   });
 
   it("direct calls use the browser's fetch bound to the window (else: Illegal invocation, nothing sent)", async () => {
@@ -307,21 +299,35 @@ describe("swarm client", () => {
     }
   });
 
-  it("bounds folder work through decryption, deduplicates and omits credentials", async () => {
-    const refs = Array.from({ length: 9 }, () => toHex(randomBytes(32)));
-    let active = 0, peak = 0, done = 0;
-    const directFetch = async (_: unknown, init?: RequestInit) => {
-      expect(init).toMatchObject({ credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
-      peak = Math.max(peak, ++active);
-      return new Response(new Uint8Array(PAD_BUCKETS[0]));
-    };
-    await forEachFolderBlob({ apiUrl: base, beeUrl: base, anon: anon(false), directFetch }, [...refs, ...refs], async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      active--;
-      done++;
-    }, undefined, undefined, undefined, 100);
-    expect(peak).toBe(3);
-    expect(done).toBe(refs.length);
+  it("lets a slow download take minutes, but gives up on one that stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const size = PAD_BUCKETS[0];
+      const from = (chunks: number) => {
+        let sent = 0;
+        // Like a real fetch, the body fails once the request is aborted. One chunk every 45 seconds, then silence.
+        const directFetch = async (_: unknown, init?: RequestInit) =>
+          new Response(new ReadableStream<Uint8Array>({
+            start: (c) => init!.signal!.addEventListener("abort", () => c.error(new Error("aborted"))),
+            pull: async (c) => {
+              if (sent === chunks) return new Promise(() => undefined);
+              await new Promise((r) => setTimeout(r, 45_000));
+              c.enqueue(new Uint8Array(size / 8));
+              if (++sent === 8) c.close();
+            },
+          }));
+        return downloadEncrypted({ apiUrl: base, beeUrl: base, anon: anon(false), directFetch }, toHex(randomBytes(32)));
+      };
+      const slow = from(8);
+      await vi.advanceTimersByTimeAsync(8 * 45_000);
+      expect(await slow).toHaveLength(size);
+      const stuck = expect(from(3)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE" });
+      await vi.advanceTimersByTimeAsync(3 * 45_000 + 61_000);
+      await stuck;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses unpadded uploads, odd-sized downloads, missing blobs and unauthorised uploads", async () => {

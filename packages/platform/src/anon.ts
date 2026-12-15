@@ -1,7 +1,7 @@
 import type { AnonFetch, AnonStatus, PrivateNetwork } from "@haven/types";
 import { networkInfo } from "./networks";
 
-/** Minimal shape shared by the web and extension harness workers. */
+/** The part of the harness worker used here. */
 export interface HarnessWorker {
   ready: Promise<void>;
   fetch: (input: string | URL | Request, init?: RequestInit & { anonOptions?: Record<string, unknown> }) => Promise<Response>;
@@ -18,14 +18,13 @@ export interface HarnessInit {
 export type WorkerFactory = (init: HarnessInit) => Promise<HarnessWorker>;
 
 export interface CreateAnonFetchOptions {
-  platform: "web" | "extension";
   network: PrivateNetwork;
   /**
    * Plain RPC for the chain the worker specifier lives on (NETWORKS[network].chainId), used once to
    * read the specifier. Required for every network except "off"; it comes from app configuration.
    */
   bootstrapRpcUrl?: string;
-  /** Web only: our own bootstrap page, needed under a strict CSP (anon-rpc browser-harness README). */
+  /** Our own bootstrap page, needed under a strict CSP (anon-rpc browser-harness README). */
   iframeUrl?: string;
   /**
    * An HTTPS URL that is not a JSON-RPC endpoint (e.g. `${beeUrl}/health`). Once the worker is ready
@@ -71,12 +70,8 @@ export function jsonRpcProvider(url: string) {
   };
 }
 
-const defaultFactory = (platform: "web" | "extension"): WorkerFactory => async (init) => {
-  if (platform === "web") {
-    const { AnonRpcWorker } = await import("@anon-rpc/browser-harness");
-    return new AnonRpcWorker(init as never) as unknown as HarnessWorker;
-  }
-  const { AnonRpcWorker } = await import("@anon-rpc/browser-extension-harness");
+const defaultFactory: WorkerFactory = async (init) => {
+  const { AnonRpcWorker } = await import("@anon-rpc/browser-harness");
   return new AnonRpcWorker(init as never) as unknown as HarnessWorker;
 };
 
@@ -125,7 +120,7 @@ export function createAnonFetch(opts: CreateAnonFetchOptions): AnonFetch {
   if (!opts.bootstrapRpcUrl) return fail(`No bootstrap RPC configured for chain ${info.chainId}`);
   if (opts.network === "tor" && !opts.torGateways?.length) return fail("Tor needs gateways in configuration");
 
-  const factory = opts.workerFactory ?? defaultFactory(opts.platform);
+  const factory = opts.workerFactory ?? defaultFactory;
   const workerPromise = factory({
     address: info.specifier,
     config: opts.network === "tor" ? { gateways: opts.torGateways } : undefined,

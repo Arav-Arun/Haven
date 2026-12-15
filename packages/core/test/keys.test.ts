@@ -178,7 +178,7 @@ describe("derived keys", () => {
     expect(ownSealKey(keys.driveKey, f1)).toEqual(ownSealKey(keys.driveKey, f1.toUpperCase().replace("0X", "0x") as Hex));
   });
 
-  it("an exported seed restores exactly the same identity", () => {
+  it("a stored seed restores exactly the same identity", () => {
     for (const material of sources) {
       const restored = deriveKeys(importSeed(exportSeed(material)));
       const original = deriveKeys(material);
@@ -196,8 +196,6 @@ describe("derived keys", () => {
     const prf = randomBytes(32);
     expect(await keyMaterialFrom({ kind: "passkey", prfOutput: prf }, ctx)).toEqual({ kind: "passkey", prf });
     expect((await keyMaterialFrom({ kind: "random" }, ctx)).kind).toBe("random");
-    const material = randomMaterial();
-    expect(await keyMaterialFrom({ kind: "seed", seed: exportSeed(material) }, ctx)).toEqual(material);
     const { account, signature } = await walletSignIn(generatePrivateKey());
     await expect(
       keyMaterialFrom({ kind: "wallet", address: account.address, signatures: [signature] }, ctx),

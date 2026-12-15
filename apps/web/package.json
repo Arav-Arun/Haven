@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node scripts/prepare-public.mjs && next dev",
     "build": "node scripts/prepare-public.mjs && SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) next build && node scripts/secure-export.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test"
   },
   "dependencies": {
     "@anon-rpc/browser-harness": "0.4.0",
@@ -16,7 +17,6 @@
     "@haven/ui": "workspace:*",
     "@rainbow-me/rainbowkit": "2.2.11",
     "@tanstack/react-query": "^5.90.0",
-    "@walletconnect/ethereum-provider": "^2.26.0",
     "lucide-react": "^1.60.0",
     "next": "^16.4.5",
     "react": "^19.3.1",

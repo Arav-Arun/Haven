@@ -8,7 +8,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { txUrl } from "../addresses";
 import { sha256 } from "../crypto";
 import type { AnonymousWriters } from "../extras";
-import { accessOf, roleOf } from "../ens";
+import { accessOf, roleOf, writerCount } from "../ens";
 import { type StepSink } from "../receipts";
 import { normalizeRef } from "../swarm";
 import { registryHistory } from "../validator";
@@ -90,14 +90,17 @@ export async function zkFile(
 export async function anonymousWriters(ctx: ClientCore, folder: Address): Promise<AnonymousWriters> {
   const f = getAddress(folder);
   const h = await holding(ctx, f);
-  const [g, a] = await Promise.all([zkGroup(ctx, h), accessOf(ctx.sepolia(undefined, h.address), f, h.address)]);
+  const sepolia = ctx.sepolia(undefined, h.address);
+  const [g, a, holders] = await Promise.all([zkGroup(ctx, h), accessOf(sepolia, f, h.address), writerCount(sepolia, f)]);
   const role = roleOf(a.roles);
+  const canJoin = a.via === "owner" || role === "editor" || role === "manager";
   return {
     folder: f,
     joined: g.joined,
-    canJoin: a.via === "owner" || role === "editor" || role === "manager",
+    canJoin,
     writers: g.leaves.length,
     minimum: ZK_MIN_WRITERS,
+    onlyWriter: canJoin && holders === 1,
   };
 }
 

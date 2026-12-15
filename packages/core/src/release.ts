@@ -61,24 +61,6 @@ export function buildManifest(
   return { ...meta, files: out };
 }
 
-/**
- * The manifest path a URL on the app's origin is served from. The export uses trailingSlash, so "/drive/" is
- * "drive/index.html". Null for another origin (nothing from another origin is ever in a release).
- */
-export function manifestPath(url: string, appOrigin: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return null;
-  }
-  if (u.origin !== new URL(appOrigin).origin) return null;
-  let p = decodeURIComponent(u.pathname).replace(/^\/+/, "");
-  if (p === "" || p.endsWith("/")) p += "index.html";
-  else if (!/\.[a-z0-9]+$/i.test(p)) p += "/index.html";
-  return p;
-}
-
 // ---------------------------------------------------------------- signatures
 
 export const RELEASE_TYPES = {

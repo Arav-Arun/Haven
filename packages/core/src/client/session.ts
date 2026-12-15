@@ -155,10 +155,6 @@ export async function signOut(ctx: ClientCore): Promise<void> {
   await Promise.all(Object.values(STORE).map((key) => ctx.cfg.storage.delete(key)));
 }
 
-export async function exportSeed(ctx: ClientCore): Promise<Uint8Array> {
-  return encodeSeed(ctx.requireKeys().material);
-}
-
 export async function isNameAvailable(ctx: ClientCore, label: string): Promise<boolean> {
   try {
     checkUserLabel(label);

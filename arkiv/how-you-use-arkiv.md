@@ -8,7 +8,7 @@ Every screen is one indexed query. Nothing secret is indexed: only addresses, ra
 |---|---|
 | Folder view | `haven.file` where `folder` = the folder's registry address |
 | Opening a folder you were given | `haven.keycopy` where `folder` and `recipient` = your stealth address |
-| Shared with me | `haven.welcome` where `bucket` is one of the last 8 weeks; each note is tried on the device |
+| Shared with me | `haven.welcome` where `bucket` is one of the last 26 weeks on a device's first look, then the recent ones; each note is tried on the device |
 | Members panel | `haven.roster` where `folder` |
 | A share link | `haven.link` where `link` = the link's namehash |
 | Profile page | `haven.keylog` where `ensName`, ordered by `seq` |

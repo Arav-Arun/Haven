@@ -107,24 +107,3 @@ export async function zipBlob(files: AsyncIterable<ZipFile>, when = new Date()):
   await writeZip(files, async (part) => { parts.push(new Blob([part as BlobPart])); }, when);
   return new Blob(parts, { type: "application/zip" });
 }
-
-export function makeZip(files: Map<string, Blob>, when = new Date()): Promise<Blob> {
-  async function* source() {
-    for (const [name, blob] of files) {
-      async function* chunks() {
-        const reader = blob.stream().getReader();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) return;
-            yield value;
-          }
-        } finally {
-          reader.releaseLock();
-        }
-      }
-      yield { name, chunks: chunks() };
-    }
-  }
-  return zipBlob(source(), when);
-}

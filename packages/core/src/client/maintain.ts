@@ -10,7 +10,7 @@ import { type Roster, type RosterMember } from "../records";
 
 import type { ClientCore } from "./core";
 import { MEMBER_TGLM, LOW_TGLM, STORE, json, parse, now, type Holding, type FolderKeys } from "./shared";
-import { latestRoster, readFolder } from "./folder-state";
+import { latestRoster, readFolder, readFolderSummary } from "./folder-state";
 import { ownedFolders } from "./folders";
 import { ensureGas } from "./gas";
 import { holding } from "./holdings";
@@ -40,6 +40,16 @@ export async function maintain(ctx: ClientCore, background = false): Promise<Rec
         // reported in the receipt
       }
     }
+    // Add-on F2: subtree rules turn into shares and removals here (every time the app opens). This comes before the
+    // folder is read for everything else: a removal writes a new key version, and a refresh planned from what was read
+    // earlier would write that same version again, with different keys.
+    try {
+      const h = await holding(ctx, folder.registry);
+      const current = await latestRoster(ctx, folder.registry, await readFolderSummary(ctx, folder.registry, h), h);
+      if (current?.roster.subtrees?.length) await syncFolder(ctx, folder.registry, null);
+    } catch (e) {
+      done.push(ctx.receipts.start(`Team sync: ${folder.displayName}`).finish(toDriveError(e)));
+    }
     // One folder that can't be read right now (a slow private route, say) must not stop the others' housekeeping.
     let state: { h: Holding; fk: FolderKeys; current: { roster: Roster; version: number } | null; low: RosterMember[]; renewals: Hex[] };
     try {
@@ -60,15 +70,6 @@ export async function maintain(ctx: ClientCore, background = false): Promise<Rec
     }
     const { h, fk, current, low, renewals } = state;
     if (!current) continue;
-    // Add-on F2: subtree rules turn into shares and removals here (every time the app opens).
-    if (current.roster.subtrees?.length) {
-      try {
-        await syncFolder(ctx, folder.registry, null);
-      } catch (e) {
-        const run = ctx.receipts.start(`Team sync: ${folder.displayName}`);
-        done.push(run.finish(toDriveError(e)));
-      }
-    }
     if (!fk.reading.refreshOpen && low.length === 0 && renewals.length === 0) continue;
     const run = ctx.receipts.start(`Housekeeping: ${folder.displayName}`);
     try {

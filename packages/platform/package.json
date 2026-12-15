@@ -9,12 +9,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anon-rpc/browser-extension-harness": "0.4.0",
     "@anon-rpc/browser-harness": "0.4.0",
     "@haven/types": "workspace:*"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.0.0",
-    "vitest": "^3.2.4"
+    "vitest": "5.1.0"
   }
 }

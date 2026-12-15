@@ -40,7 +40,6 @@ export function Wordmark({ className }: { className?: string }) {
 export function AppShell({
   nav,
   Link,
-  status,
   account,
   signOut,
   actions,
@@ -48,9 +47,8 @@ export function AppShell({
 }: {
   nav: NavItem[];
   Link: LinkLike;
-  status: ReactNode;
   account?: ReactNode;
-  /** A sign-out control, at the bottom right of the menu's footer, after the name and the network badge. */
+  /** A sign-out control, at the bottom right of the menu's footer, after the name. */
   signOut?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -75,15 +73,12 @@ export function AppShell({
       <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-card p-5 lg:flex">
         <Link href="/" className="mx-3 mt-2 mb-10 w-fit"><Wordmark /></Link>
         <nav aria-label="Workspace" className="grid gap-1">{nav.map(destination)}</nav>
-        <div className="mt-auto grid gap-3">
-          {status}
-          {account && (
-            <div className="grid justify-items-start gap-3 border-t border-line pt-4 text-sm">
-              <div className="grid w-full px-2 text-ink">{account}</div>
-              {signOut}
-            </div>
-          )}
-        </div>
+        {account && (
+          <div className="mt-auto grid justify-items-start gap-3 border-t border-line pt-4 text-sm">
+            <div className="grid w-full px-2 text-ink">{account}</div>
+            {signOut}
+          </div>
+        )}
       </aside>
       <div className="min-w-0">
         <header className="relative z-30 border-b border-line bg-card">

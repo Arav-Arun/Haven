@@ -1,12 +1,13 @@
 "use client";
 
 import { EXPLORERS, type KeyInfo } from "@haven/core";
-import { Button, EmptyState, ErrorNote, FingerprintWords, Skeleton, formatDate, inputClass, shortAddress, useNow } from "@haven/ui";
+import { Button, EmptyState, FingerprintWords, Skeleton, formatDate, inputClass, shortAddress, useNow } from "@haven/ui";
 import { BadgeCheck, CircleSlash, KeyRound, ShieldAlert, UserRound } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { RequireClient } from "@/components/Gate";
 import { Devices } from "@/components/KeyDirectory";
+import { LoadError } from "@/components/LoadError";
 import { config } from "@/lib/config";
 import { useDrive, useLoad } from "@/lib/drive";
 
@@ -37,12 +38,11 @@ function Profile({ name }: { name: string }) {
   // The last result for this name shows at once while a fresh one loads (it's all public: the log and its fingerprint).
   const info = useLoad((c) => c.lookupKey(name), [name], `key:${name}`);
   const own = identity?.ensName === name;
-  if (info.loading && !info.data) return <Skeleton rows={5} />;
-  if (info.error) return <ErrorNote error={info.error} />;
   const k = info.data;
-  if (!k) return null;
+  if (!k) return info.error ? <LoadError title={name} error={info.error} retry={info.reload} /> : <Skeleton rows={5} />;
   return (
     <div className="flex flex-col gap-5">
+      <LoadError error={info.error} retry={info.reload} />
       <header className="flex flex-col gap-1">
         <h1>{k.ensName}</h1>
         {k.problem ? (

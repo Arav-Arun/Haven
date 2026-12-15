@@ -113,8 +113,8 @@ export function labelId(label: string): bigint {
 
 const LABEL_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"; // 32 symbols, so each random byte maps without bias
 
-/** A random label such as "f-k2x9q7mz" (f folder, r room, l link, g group, m mount). Reveals nothing, can't be guessed. */
-export function randomLabel(prefix: "f" | "r" | "l" | "g" | "m", length = 10): string {
+/** A random label such as "f-k2x9q7mz" (f folder, r room, l link, g group). Reveals nothing, can't be guessed. */
+export function randomLabel(prefix: "f" | "r" | "l" | "g", length = 10): string {
   const bytes = randomBytes(length);
   return `${prefix}-${Array.from(bytes, (b) => LABEL_ALPHABET[b & 31]).join("")}`;
 }
@@ -198,6 +198,24 @@ export async function accessOf(client: SepoliaReader, registry: Address, account
     return { roles, from: Number(from), until: fromUntil(until), via: VIA[via] ?? null };
   } catch (error) {
     throw toDriveError(error, "accessOf");
+  }
+}
+
+/**
+ * How many accounts hold WRITE in a DriveRegistry, its owner included. Anyone can read this. An expired grant counts
+ * until someone clears it from the contract, so it can be higher than the number who can write now, never lower.
+ */
+export async function writerCount(client: SepoliaReader, registry: Address): Promise<number> {
+  try {
+    const [counts] = await client.readContract({
+      address: registry,
+      abi: driveRegistryAbi,
+      functionName: "getAssigneeCount",
+      args: [0n, ROLE_DRIVE_WRITE], // resource 0 is the registry itself, where drive roles live
+    });
+    return Number(counts / ROLE_DRIVE_WRITE); // each role's count sits at that role's own bit
+  } catch (error) {
+    throw toDriveError(error, "writerCount");
   }
 }
 
@@ -952,12 +970,6 @@ export async function changeAccess(
   }
 }
 
-/** Frees the holder slot of an expired grant. Anyone may call it; the history stays. */
-export async function sweep(writer: SepoliaWriter, registry: Address, account: Address, step: StepSink = ignoreSteps) {
-  const data = encodeFunctionData({ abi: driveRegistryAbi, functionName: "sweep", args: [account] });
-  return sendTx(writer, "Free an expired slot", registry, data, step);
-}
-
 /** An expiring link name `l-<random>` in a folder's registry. It points nowhere; it only carries the end date. */
 export async function createLinkName(
   writer: SepoliaWriter,
@@ -971,20 +983,4 @@ export async function createLinkName(
     step,
   );
   return { label };
-}
-
-/**
- * Mount (namespace aliasing): `<label>.<my drive>` points at another folder's registry. Never for rooms, which would
- * publish a link between the room and the drive.
- */
-export async function mountFolder(
-  writer: SepoliaWriter,
-  params: { driveRoot: Address; owner: Address; label: string; target: Address },
-  step: StepSink = ignoreSteps,
-) {
-  return registerName(
-    writer,
-    { parent: params.driveRoot, label: params.label, owner: params.owner, subregistry: params.target, expiry: NO_END },
-    step,
-  );
 }

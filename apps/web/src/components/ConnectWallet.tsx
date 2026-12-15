@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useAccount, useDisconnect, usePublicClient } from "wagmi";
 import { config } from "@/lib/config";
 
-export type WalletKind = "checking" | "eoa" | "contract" | "error";
+export type WalletKind = "checking" | "eoa" | "contract";
 
 /** How long to wait for Sepolia through the private network before asking the wallet itself. */
 const CHECK_TIMEOUT_MS = 6000;
@@ -84,10 +84,9 @@ export function ConnectWallet({ kind }: { kind: WalletKind | null }) {
       {kind === "contract" && (
         <p className="text-danger">
           This is a smart-contract wallet. It can&apos;t give the same signature twice, so your keys couldn&apos;t be rebuilt.
-          Connect a regular wallet instead, or try Haven without a wallet.
+          Connect a regular wallet instead.
         </p>
       )}
-      {kind === "error" && <p className="text-danger">Couldn&apos;t reach Sepolia to check this wallet. See the network status at the top.</p>}
       <button onClick={() => disconnect()} className="self-start text-muted underline">
         Use a different wallet
       </button>

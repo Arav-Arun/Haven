@@ -1,8 +1,6 @@
 **/node_modules
 **/.next
 **/out
-**/.output
-**/.wxt
 **/.env
 **/.env.*
 !**/.env.example

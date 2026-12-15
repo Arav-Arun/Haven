@@ -43,6 +43,26 @@ async function receiveShare(request) {
 
 // ---- Fetch ----
 
+/** Built assets kept for offline use. One build has about 220, so this covers it and lets older builds' files go. */
+const MAX_ASSETS = 500;
+
+/**
+ * Saves a copy of a response the page is about to read. Copied at once, since a response can't be copied after reading
+ * starts, and waitUntil keeps the worker running until the copy is stored.
+ */
+function keep(event, cacheName, key, res) {
+  const copy = res.clone();
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(cacheName);
+      await cache.put(key, copy);
+      if (cacheName !== ASSETS) return;
+      const keys = await cache.keys(); // oldest first
+      await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_ASSETS)).map((k) => cache.delete(k)));
+    })(),
+  );
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -59,7 +79,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && PAGES.includes(url.pathname)) caches.open(SHELL).then((c) => c.put(url.pathname, res.clone()));
+          if (res.ok && PAGES.includes(url.pathname)) keep(event, SHELL, url.pathname, res);
           return res;
         })
         .catch(async () => (await caches.match(url.pathname)) ?? (await caches.match("/drive/")) ?? Response.error()),
@@ -74,10 +94,16 @@ self.addEventListener("fetch", (event) => {
         (hit) =>
           hit ??
           fetch(req).then((res) => {
-            if (res.ok) caches.open(ASSETS).then((c) => c.put(req, res.clone()));
+            if (res.ok) keep(event, ASSETS, req, res);
             return res;
           }),
       ),
     );
+    return;
+  }
+
+  // The logo, icons and manifest saved at install: network first, the saved copy when offline.
+  if (FILES.includes(url.pathname + url.search)) {
+    event.respondWith(fetch(req).catch(async () => (await caches.match(req)) ?? Response.error()));
   }
 });

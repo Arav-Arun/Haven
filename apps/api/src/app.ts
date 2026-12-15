@@ -87,6 +87,7 @@ import {
   type RoomRequest,
   type RoomResponse,
   type SepoliaWriter,
+  type StepSink,
   sendTxs,
   type PlannedTx,
 } from "@haven/core";
@@ -256,6 +257,11 @@ class Counters {
     c.n += amount;
     return true;
   }
+  /** Gives back an earlier hit whose work never happened. */
+  refund(key: string, amount: number): void {
+    const c = this.map.get(key);
+    if (c) c.n = Math.max(0, c.n - amount);
+  }
 }
 
 /** One relayer transaction at a time, so nonces never collide. */
@@ -268,12 +274,41 @@ class Queue {
   }
 }
 
+/** The request itself can't be read: the caller's mistake, not ours. */
+class BadRequest extends Error {}
+
+/** The request's JSON body, which must be an object or a list. */
+async function readJson<T>(c: Context): Promise<T> {
+  const body: unknown = await c.req.json().catch((e: unknown) => {
+    if (e instanceof SyntaxError) throw new BadRequest("the request body isn't valid JSON");
+    throw e;
+  });
+  if (typeof body !== "object" || body === null) throw new BadRequest("the request body must be a JSON object");
+  return body as T;
+}
+
+/** Whether `e`, or whatever caused it, is a service behind us (Sepolia, Arkiv, Bee) not answering. */
+function isOutage(e: unknown): boolean {
+  for (let cause = e; cause instanceof Error; cause = cause.cause) {
+    if (cause.name === "HttpRequestError" || cause.name === "TimeoutError" || cause.message === "fetch failed") return true;
+  }
+  return false;
+}
+
+/** What went wrong, for the caller. Anything unexpected is only logged: its text can name our providers and their keys. */
+function describeFailure(e: unknown): { status: number; code: string; message: string } {
+  if (e instanceof BadRequest) return { status: 400, code: "UNKNOWN", message: e.message };
+  if (e instanceof DriveError) {
+    const status = { NOT_AUTHORIZED: 403, NAME_TAKEN: 409, RATE_LIMITED: 429, TOO_LARGE: 413, NOT_FOUND: 404, EXPIRED: 410, KEY_MISMATCH: 409, NETWORK: 503 }[e.code as string] ?? 500;
+    return { status, code: e.code, message: e.message };
+  }
+  if (isOutage(e)) return { status: 503, code: "NETWORK", message: "A network Haven relies on isn't answering. Try again in a minute." };
+  return { status: 500, code: "UNKNOWN", message: "Something went wrong on Haven's server." };
+}
+
 function fail(c: Context, e: unknown) {
-  const code = e instanceof DriveError ? e.code : "UNKNOWN";
-  const status =
-    { NOT_AUTHORIZED: 403, NAME_TAKEN: 409, RATE_LIMITED: 429, TOO_LARGE: 413, NOT_FOUND: 404, EXPIRED: 410, KEY_MISMATCH: 409, NETWORK: 503 }[code as string] ?? 500;
-  const message = e instanceof Error ? e.message : String(e);
-  if (status === 500) console.error(`[api] ${c.req.path}: ${message}`);
+  const { status, code, message } = describeFailure(e);
+  if (status === 500 || isOutage(e)) console.error(`[api] ${c.req.path}: ${e instanceof Error ? e.message : String(e)}`);
   return c.json({ error: { code, message } }, status as 403);
 }
 
@@ -335,7 +370,7 @@ export function createApi(env: ApiEnv) {
   };
 
   const app = new Hono();
-  // No cookies or credentials anywhere, so any origin may call (the website, the extension, the Swarm copy).
+  // No cookies or credentials anywhere, so any origin may call (the website, the Swarm copy).
   app.use("*", cors({ origin: "*", exposeHeaders: ["content-length"], allowHeaders: ["content-type", "x-haven-folder", "x-haven-signer", "x-haven-time", "x-haven-signature", ZK_HEADERS.proof] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
@@ -370,25 +405,34 @@ export function createApi(env: ApiEnv) {
   // adds no trust in us: we only refuse what readers would ignore anyway, so the log stays clean.
   app.post("/keylog", async (c) => {
     try {
-      const r = (await c.req.json()) as KeyLogRelayRequest;
+      const r = await readJson<KeyLogRelayRequest>(c);
       const name = r?.type === "entry" ? r.entry?.ensName : r?.type === "device" ? r.device?.ensName : undefined;
       if (typeof name !== "string" || name.length > 100 || normalize(name) !== name) throw new DriveError("NOT_AUTHORIZED", "malformed name");
       if (!isHex(r.sig) || hexToBytes(r.sig).length !== 65) throw new DriveError("NOT_AUTHORIZED", "malformed signature");
-      if (!counters.hit(`keylog:${name}`, 1, LIMITS.keylogPerNamePerDay, DAY)) throw new DriveError("RATE_LIMITED", "too many entries for this name today");
-      if (!counters.hit("keylog", 1, LIMITS.keylogPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
+      if (r.type === "entry") {
+        const e = r.entry;
+        if (!["publish", "rotate", "revoke-device"].includes(e.kind) || !Number.isSafeInteger(e.seq)) throw new DriveError("NOT_AUTHORIZED", "malformed entry");
+        if (compressKey(e.spendingPublicKey) !== e.spendingPublicKey) throw new DriveError("NOT_AUTHORIZED", "spendingPublicKey must be compressed");
+        if (e.devicePublicKey !== NONE && compressKey(e.devicePublicKey) !== e.devicePublicKey) throw new DriveError("NOT_AUTHORIZED", "devicePublicKey must be compressed");
+      } else {
+        const d = r.device;
+        if (d.deviceId !== deviceIdOf(d.devicePublicKey) || compressKey(d.devicePublicKey) !== d.devicePublicKey) throw new DriveError("NOT_AUTHORIZED", "malformed device");
+        if (!isHex(d.label) || hexToBytes(d.label).length > 256) throw new DriveError("NOT_AUTHORIZED", "label too long");
+      }
+      const signed = r.type === "entry"
+        ? recoverTypedDataAddress({ ...keyLogTypedData(r.entry), signature: r.sig })
+        : recoverTypedDataAddress({ ...deviceTypedData(r.device), signature: r.sig });
+      const signer = await signed.catch(() => null);
+      if (!signer) throw new DriveError("NOT_AUTHORIZED", "malformed signature");
       const controller = await nameController(sepoliaClient, name);
       if (!controller) throw new DriveError("NOT_FOUND", `${name} isn't registered`);
+      if (!isAddressEqual(signer, controller)) throw new DriveError("NOT_AUTHORIZED", "not signed by the name's controller");
       const [page, head] = await Promise.all([listKeyLog(arkiv, name), arkiv.getBlockNumber()]);
       const checked = await checkKeyLog(page.records, controller);
       if (checked.problem) throw new DriveError("KEY_MISMATCH", `the log for ${name} is broken: ${checked.problem}`);
       let op;
       if (r.type === "entry") {
         const e = r.entry;
-        if (!["publish", "rotate", "revoke-device"].includes(e.kind) || !Number.isSafeInteger(e.seq)) throw new DriveError("NOT_AUTHORIZED", "malformed entry");
-        if (compressKey(e.spendingPublicKey) !== e.spendingPublicKey) throw new DriveError("NOT_AUTHORIZED", "spendingPublicKey must be compressed");
-        if (e.devicePublicKey !== NONE && compressKey(e.devicePublicKey) !== e.devicePublicKey) throw new DriveError("NOT_AUTHORIZED", "devicePublicKey must be compressed");
-        const signer = await recoverTypedDataAddress({ ...keyLogTypedData(e), signature: r.sig });
-        if (!isAddressEqual(signer, controller)) throw new DriveError("NOT_AUTHORIZED", "not signed by the name's controller");
         const last = checked.chain[checked.chain.length - 1];
         if (e.seq !== checked.chain.length || e.prevEntryKey.toLowerCase() !== (last ? last.key.toLowerCase() : NONE)) {
           throw new DriveError("KEY_MISMATCH", `the next entry for ${name} is seq ${checked.chain.length}`);
@@ -397,14 +441,14 @@ export function createApi(env: ApiEnv) {
         op = keyLogOp({ ...e, sig: r.sig });
       } else {
         const d = r.device;
-        if (d.deviceId !== deviceIdOf(d.devicePublicKey) || compressKey(d.devicePublicKey) !== d.devicePublicKey) throw new DriveError("NOT_AUTHORIZED", "malformed device");
-        if (!isHex(d.label) || hexToBytes(d.label).length > 256) throw new DriveError("NOT_AUTHORIZED", "label too long");
-        const signer = await recoverTypedDataAddress({ ...deviceTypedData(d), signature: r.sig });
-        if (!isAddressEqual(signer, controller)) throw new DriveError("NOT_AUTHORIZED", "not signed by the name's controller");
         const devices = await checkDevices((await listDeviceEntries(arkiv, name)).records, controller, checked.chain, head);
         if (devices.some((x) => x.record.deviceId === d.deviceId && x.why === "revoked")) throw new DriveError("NOT_AUTHORIZED", "that device was revoked");
         op = deviceOp({ ...d, label: hexToBytes(d.label), sig: r.sig });
       }
+      // Counted only now that it's signed and next in line, so nobody else can use up a name's day. Device entries are
+      // public and carry no sequence number, so anyone can send one again: they count apart from keys and revocations.
+      if (!counters.hit(`keylog-${r.type}:${name}`, 1, LIMITS.keylogPerNamePerDay, DAY)) throw new DriveError("RATE_LIMITED", "too many entries for this name today");
+      if (!counters.hit(`keylog-${r.type}`, 1, LIMITS.keylogPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
       const { txHash, keys } = await arkivQueue.run(() => writeEntities(arkivRelayer, [op], "Key log entry"));
       return c.json<KeyLogRelayResponse>({ entityKey: keys[0]!, txHash });
     } catch (e) {
@@ -418,7 +462,7 @@ export function createApi(env: ApiEnv) {
     try {
       if (env.DOORBELL_PROXIMITY === null) throw new DriveError("NOT_FOUND", "live updates are off on this server");
       storageReady();
-      const ring = (await c.req.json()) as DoorbellRing;
+      const ring = await readJson<DoorbellRing>(c);
       if (!(await checkRing(ring))) throw new DriveError("NOT_AUTHORIZED", "malformed or unsigned doorbell");
       if (!counters.hit(`ring:${ring.owner.toLowerCase()}`, 1, LIMITS.ringsPerAddressPerHour, 3600)) throw new DriveError("RATE_LIMITED");
       if (!counters.hit("rings", 1, LIMITS.ringsPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
@@ -446,6 +490,32 @@ export function createApi(env: ApiEnv) {
     return job;
   };
 
+  /**
+   * Runs a claim or a room against its limits: one per key and `cap` in all, per day. If it fails before any transaction
+   * went out, the attempt doesn't count, so an outage can't use up the one a key gets.
+   */
+  const oncePerKey = async <T>(kind: "claim" | "room", key: Address, cap: number, job: (step: StepSink) => Promise<T>): Promise<T> => {
+    if (!counters.hit(`${kind}:${key}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", `one ${kind === "claim" ? "name" : "room"} per key per day`);
+    if (!counters.hit(`${kind}s`, 1, cap, DAY)) {
+      counters.refund(`${kind}:${key}`, 1);
+      throw new DriveError("RATE_LIMITED", "daily cap reached");
+    }
+    // The key's first Arkiv gas goes out now, on its own queue, so it has usually arrived by the time the Sepolia
+    // transactions land. It has its own limits: an attempt that is given back must not send it again.
+    if (counters.hit(`${kind}-gas:${key}`, 1, 1, DAY) && counters.hit(`${kind}-gas`, 1, cap, DAY)) {
+      void arkivQueue.run(() => sendGlm(arkivRelayer, key, env.DRIP_ARKIV_WEI)).catch((e: unknown) =>
+        console.error(`[api] ${kind} gas failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    }
+    let sent = false;
+    try {
+      return await queue.run(() => job((step) => (sent ||= step.kind === "sepolia-tx")));
+    } catch (e) {
+      if (!sent) for (const id of [`${kind}:${key}`, `${kind}s`]) counters.refund(id, 1);
+      throw e;
+    }
+  };
+
   /** A claim already on chain for `driveKey`: its drive root is owned by K and haven.key is this public key. */
   const existingClaim = async (appRegistry: Address, label: string, driveKey: Address, spendingPublicKey: Hex): Promise<ClaimResponse | null> => {
     const driveRoot = await getSubregistry(sepoliaClient, appRegistry, label);
@@ -461,7 +531,7 @@ export function createApi(env: ApiEnv) {
 
   app.post("/claim", async (c) => {
     try {
-      const r = await verifyClaimRequest(await c.req.json());
+      const r = await verifyClaimRequest(await readJson<unknown>(c));
       const label = checkUserLabel(r.label);
       const driveKey = getAddress(r.driveKey);
       const running = claimJobs.get(driveKey);
@@ -474,18 +544,11 @@ export function createApi(env: ApiEnv) {
         if (mine) return c.json<ClaimResponse>(mine);
         throw new DriveError("NAME_TAKEN");
       }
-      if (!counters.hit(`claim:${driveKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one name per key per day");
-      if (!counters.hit("claims", 1, LIMITS.claimsPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
       const job = remember(
         claimJobs,
         driveKey,
         (async (): Promise<ClaimResponse> => {
-          // K's first gas: Arkiv now, on its own queue, and Sepolia in the claim's own block, so the first folder
-          // never waits for a drip (as /room does for a room key).
-          void arkivQueue.run(() => sendGlm(arkivRelayer, driveKey, env.DRIP_ARKIV_WEI)).catch((e: unknown) =>
-            console.error(`[api] claim gas failed: ${e instanceof Error ? e.message : String(e)}`),
-          );
-          const result = await queue.run(async () =>
+          const result = await oncePerKey("claim", driveKey, LIMITS.claimsPerDay, async (step) =>
             claimName(writer, {
               appRegistry,
               implementation: newDriveImplementation(),
@@ -494,9 +557,10 @@ export function createApi(env: ApiEnv) {
               mainWallet: r.mainWallet ? getAddress(r.mainWallet) : null,
               spendingPublicKey: r.spendingPublicKey,
               expiry: await ethNameExpiry(sepoliaClient, "haven"),
-              // Optional: if it can't go out, the claim still succeeds and the app's usual drip covers it.
+              // K's first Sepolia gas, in the claim's own block, so the first folder never waits for a drip. Optional: if
+              // it can't go out, the claim still succeeds and the app's usual drip covers it.
               alsoSend: [{ label: "Gas for the new drive key", to: driveKey, data: "0x", value: env.DRIP_SEPOLIA_WEI, optional: true }],
-            }),
+            }, step),
           );
           // Only if the gas really arrived (it's optional): otherwise the app's own drip request must go through.
           if ((await sepoliaClient.getBalance({ address: driveKey }).catch(() => 0n)) >= env.DRIP_SEPOLIA_WEI) {
@@ -519,31 +583,24 @@ export function createApi(env: ApiEnv) {
 
   app.post("/room", async (c) => {
     try {
-      const r = (await c.req.json()) as RoomRequest;
+      const r = await readJson<RoomRequest>(c);
       if (!isAddress(r?.roomKey ?? "") || !checkRoomPow(r, env.ROOM_POW_DIFFICULTY)) {
         throw new DriveError("NOT_AUTHORIZED", "missing or wrong proof of work");
       }
       const roomKey = getAddress(r.roomKey);
       const running = roomJobs.get(roomKey);
       if (running) return c.json<RoomResponse>(await running);
-      if (!counters.hit(`room:${roomKey}`, 1, 1, DAY)) throw new DriveError("RATE_LIMITED", "one room per key");
-      if (!counters.hit("rooms", 1, LIMITS.roomsPerDay, DAY)) throw new DriveError("RATE_LIMITED", "daily cap reached");
-      // The room's key needs Arkiv gas for its first records: send it now, alongside the Sepolia transaction, so it
-      // has usually arrived by the time the room exists (the app then skips waiting for a drip).
-      void arkivQueue.run(() => sendGlm(arkivRelayer, roomKey, env.DRIP_ARKIV_WEI)).catch((e: unknown) =>
-        console.error(`[api] room gas failed: ${e instanceof Error ? e.message : String(e)}`),
-      );
       const job = remember(
         roomJobs,
         roomKey,
         (async (): Promise<RoomResponse> => {
-          const room = await queue.run(async () =>
+          const room = await oncePerKey("room", roomKey, LIMITS.roomsPerDay, async (step) =>
             createRoom(writer, {
               roomsRegistry: requireDeployed("roomsRegistry"),
               implementation: newDriveImplementation(),
               roomKey,
               expiry: await ethNameExpiry(sepoliaClient, "haven"),
-            }),
+            }, step),
           );
           return { ensName: room.ensName, registry: room.registry, blockNumber: room.blockNumber.toString() };
         })(),
@@ -556,7 +613,7 @@ export function createApi(env: ApiEnv) {
 
   app.post("/drip", async (c) => {
     try {
-      const r = (await c.req.json()) as DripRequest;
+      const r = await readJson<DripRequest>(c);
       if (!isAddress(r?.address ?? "") || !isAddress(r?.registry ?? "")) throw new DriveError("NOT_AUTHORIZED", "malformed drip request");
       const address = getAddress(r.address);
       const registry = getAddress(r.registry);
@@ -581,7 +638,7 @@ export function createApi(env: ApiEnv) {
   const registrations = registrationLogs();
   app.post("/sepolia-rpc", rpcBodyLimit, async (c) => {
     try {
-      const body = (await c.req.json()) as RpcCall | RpcCall[];
+      const body = await readJson<RpcCall | RpcCall[]>(c);
       const calls = Array.isArray(body) ? body : [body];
       if (calls.length === 0 || calls.length > 50 || calls.some((x) => !x?.method || !SEPOLIA_METHODS.has(x.method))) {
         throw new DriveError("NOT_AUTHORIZED", "method not allowed");
@@ -619,7 +676,7 @@ export function createApi(env: ApiEnv) {
 
   app.post("/arkiv-rpc", rpcBodyLimit, async (c) => {
     try {
-      const body = (await c.req.json()) as { method?: string } | { method?: string }[];
+      const body = await readJson<{ method?: string } | { method?: string }[]>(c);
       const calls = Array.isArray(body) ? body : [body];
       if (calls.length === 0 || calls.length > 50 || calls.some((x) => !x?.method || !ARKIV_METHODS.has(x.method))) {
         throw new DriveError("NOT_AUTHORIZED", "method not allowed");
@@ -631,10 +688,17 @@ export function createApi(env: ApiEnv) {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
       });
-      let upstream = await ask(arkivUrl);
-      // An exhausted access key answers 429 to everything; the fallback keeps the app readable until the key is renewed.
-      if (upstream.status === 429 && env.ARKIV_FALLBACK_RPC_URL) upstream = await ask(env.ARKIV_FALLBACK_RPC_URL);
-      return new Response(upstream.body, { status: upstream.status, headers: { "content-type": "application/json" } });
+      // The fallback keeps the app working when the keyed endpoint can't: its quota is used up (it then answers 429 to
+      // everything), or it's down. A transaction is only sent again after a 429, which means it was refused: after any
+      // other failure it may have gone through, and a second copy would report an error for a write that worked.
+      const fallback = env.ARKIV_FALLBACK_RPC_URL;
+      const isWrite = calls.some((x) => x.method === "eth_sendRawTransaction");
+      let upstream = await ask(arkivUrl).catch((e: unknown) => {
+        if (!fallback || isWrite) throw e;
+        return null;
+      });
+      if (fallback && (!upstream || upstream.status === 429 || (upstream.status >= 500 && !isWrite))) upstream = await ask(fallback);
+      return new Response(upstream!.body, { status: upstream!.status, headers: { "content-type": "application/json" } });
     } catch (e) {
       return fail(c, e);
     }
@@ -688,7 +752,7 @@ export function createApi(env: ApiEnv) {
 
   app.post("/zk/join", async (c) => {
     try {
-      const r = (await c.req.json()) as ZkJoinRequest;
+      const r = await readJson<ZkJoinRequest>(c);
       if (!isAddress(r?.folder) || !isAddress(r.member) || typeof r.commitment !== "string" || !isCommitment(r.commitment)) {
         throw new DriveError("NOT_AUTHORIZED", "malformed join");
       }
@@ -729,7 +793,7 @@ export function createApi(env: ApiEnv) {
 
   app.post("/zk/file", async (c) => {
     try {
-      const r = (await c.req.json()) as ZkFileRequest;
+      const r = await readJson<ZkFileRequest>(c);
       if (!isAddress(r?.folder) || typeof r.fileId !== "string" || !/^[0-9a-f]{32}$/.test(r.fileId)) throw new DriveError("NOT_AUTHORIZED", "malformed entry");
       if (!Number.isSafeInteger(r.version) || r.version < 1 || !Number.isSafeInteger(r.epoch) || r.epoch < 0) throw new DriveError("NOT_AUTHORIZED", "malformed entry");
       if (!isHex(r.meta) || hexToBytes(r.meta).length > 1024 || !isHex(r.proof) || typeof r.swarmRef !== "string") throw new DriveError("NOT_AUTHORIZED", "malformed entry");

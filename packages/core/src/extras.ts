@@ -103,6 +103,8 @@ export interface AnonymousWriters {
   writers: number;
   /** Anonymous uploads need at least this many writers in the group. */
   minimum: number;
+  /** Nobody else can write here, which the chain shows to anyone: a signed upload gives nothing more away. */
+  onlyWriter: boolean;
 }
 
 /** What an anonymous file's zero-knowledge proof showed. */

@@ -44,6 +44,30 @@ describe("read replicas", () => {
     await Promise.all([...open, next].map((r) => r.body!.cancel()));
   });
 
+  it("frees a slot once a download stops moving, however long a slow one takes", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", async (_: string, init: RequestInit) =>
+        new Response(new ReadableStream({
+          start: (c) => init.signal!.addEventListener("abort", () => c.error(new Error("aborted"))),
+          pull: (c) => c.enqueue(new Uint8Array(1)),
+        }, { highWaterMark: 0 })));
+      const app = createGateway(nodes);
+      const reader = (await app.request(path)).body!.getReader();
+      for (let i = 0; i < 5; i++) {
+        expect((await reader.read()).done).toBe(false);
+        await vi.advanceTimersByTimeAsync(45_000);
+      }
+      const rest = await Promise.all(Array.from({ length: 63 }, () => app.request(path)));
+      expect((await app.request(path)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(61_000); // nobody reads any of them
+      expect((await app.request(path)).status).toBe(200);
+      await Promise.allSettled(rest.map((r) => r.body!.cancel()));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("distinguishes outages from unanimous misses and never returns upstream errors", async () => {
     const fetcher = vi.fn().mockRejectedValueOnce(new Error("offline"))
       .mockImplementation(async () => new Response("private", { status: 404 }));

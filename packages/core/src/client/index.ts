@@ -1,7 +1,7 @@
 // createDriveClient: the frozen DriveClient, built from the pieces in this package.
 //
 // Who signs what:
-//   K          (from the seed)   own drive: folders, groups, links, mounts; drips from the API
+//   K          (from the seed)   own drive: folders, groups, links; drips from the API
 //   K_room[n]  (from the seed)   each unlinked room; nothing links it to K or W
 //   S          (stealth)         a folder someone shared with you; funded by the sharer
 // Every Sepolia and Arkiv read goes through Anon-RPC (DriveConfig.anon), isolated per stealth address and per room.
@@ -12,7 +12,6 @@
 
 import { type Address, type DriveConfig, type DownloadOptions, type FileEntry, type Folder, type Identity, type IncomingShare, type Member, type PublicView, type Receipt, type ShareLink, type ShareOptions, type SignInSource, type Timestamp } from "@haven/types";
 import type { AnonymousWriters, FileProof, HavenClient, DeviceInfo, KeyInfo, LiveEvent, LiveStatus, SignTypedData, SubtreePreview, SubtreeRule } from "../extras";
-import { type EpochKey } from "../epochs";
 
 import { ClientCore } from "./core";
 import * as session from "./session";
@@ -55,9 +54,6 @@ class Client implements HavenClient {
   }
   signOut(): Promise<void> {
     return session.signOut(this.ctx);
-  }
-  exportSeed(): Promise<Uint8Array> {
-    return session.exportSeed(this.ctx);
   }
   isNameAvailable(label: string): Promise<boolean> {
     return session.isNameAvailable(this.ctx, label);
@@ -106,9 +102,6 @@ class Client implements HavenClient {
   }
   streamFolder(folder: Address, onProgress?: (fraction: number) => void) {
     return files.streamFolder(this.ctx, folder, onProgress);
-  }
-  downloadFolder(folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>> {
-    return files.downloadFolder(this.ctx, folder, onProgress);
   }
   deleteFile(file: FileEntry): Promise<void> {
     return files.deleteFile(this.ctx, file);
@@ -193,7 +186,7 @@ class Client implements HavenClient {
     return maintain.maintain(this.ctx, options?.background);
   }
 
-  // links and mounts
+  // links
   createLink(file: FileEntry, expiresAt: Timestamp): Promise<ShareLink> {
     return links.createLink(this.ctx, file, expiresAt);
   }
@@ -202,9 +195,6 @@ class Client implements HavenClient {
   }
   openLink(url: string): Promise<{ file: FileEntry; blob: Blob }> {
     return links.openLink(this.ctx, url);
-  }
-  mount(folder: Address, label: string): Promise<void> {
-    return links.mount(this.ctx, folder, label);
   }
 
   // transparency
@@ -222,6 +212,3 @@ class Client implements HavenClient {
 export function createDriveClient(config: DriveConfig): HavenClient {
   return new Client(config);
 }
-
-// Re-exported for the e2e script.
-export type { EpochKey };

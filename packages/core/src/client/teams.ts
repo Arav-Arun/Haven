@@ -6,8 +6,8 @@ import { getAddress } from "viem";
 
 import type { SubtreePreview, SubtreeRule } from "../extras";
 import { ensAgreement } from "../keydir";
-import { listSubtreeHolders, overCap, planSync, type SubtreeHolder } from "../subtree";
-import { MAX_GUESTS, nameController } from "../ens";
+import { isReady, listSubtreeHolders, overCap, planSync, readHolder, type ReadyHolder, type SubtreeHolder } from "../subtree";
+import { MAX_GUESTS } from "../ens";
 import { toDriveError } from "../errors";
 import { type StepSink } from "../receipts";
 import { type Roster, type RosterMember, type SubtreeRuleData } from "../records";
@@ -22,7 +22,7 @@ import { propagate } from "./inherit";
 import { readKeyLog } from "./keylog";
 import { addMembers, removeMembers, writeRoster } from "./members";
 
-/** A name's usable key for a subtree share, or why not. Never throws. */
+/** A name's usable key for a subtree share, or why it has none. Throws when its log can't be read. */
 async function keyForName(ctx: ClientCore, name: string, isolationKey?: string): Promise<{ key: Hex | null; why?: string }> {
   const r = await readKeyLog(ctx, name, undefined, isolationKey);
   if (r.checked.problem) return { key: null, why: "its public key log is broken" };
@@ -48,10 +48,8 @@ async function groupHolders(ctx: ClientCore, group: Address, isolationKey?: stri
   }
   const out: SubtreeHolder[] = [];
   for (const name of names) {
-    const controller = await nameController(ctx.sepolia(undefined, isolationKey), name).catch(() => null);
-    if (!controller) continue;
-    const { key, why } = await keyForName(ctx, name, isolationKey);
-    out.push({ name, controller, key, ...(why ? { why } : {}) });
+    const holder = await readHolder(ctx.sepolia(undefined, isolationKey), name, (n) => keyForName(ctx, n, isolationKey));
+    if (holder) out.push(holder);
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -101,7 +99,7 @@ export async function shareWithRule(ctx: ClientCore, f: Address, parent: string,
     const { h, fk, current } = await managed(ctx, f, step);
     if (current.roster.subtrees?.some((r) => r.parent === parent)) throw new DriveError("UNKNOWN", `This folder is already shared with ${parent}.`);
     const holders = await holdersOf(ctx, parent, h.address, step);
-    const ready = holders.filter((x) => x.key);
+    const ready = holders.filter(isReady);
     const where = parent.startsWith(GROUP_RULE) ? "People in the group" : `Names under ${parent}`;
     step({ kind: "check", label: where, detail: `${ready.length} found with a Haven key, ${holders.length - ready.length} without`, ok: true });
     const rule: SubtreeRuleData = { parent, role: opts.role, until: opts.until, excluded: [], hideFromMembers: opts.hideFromMembers, syncedAt: now() };
@@ -116,12 +114,12 @@ export async function shareWithRule(ctx: ClientCore, f: Address, parent: string,
       h,
       fk,
       current,
-      plan.add.map((x) => ({ name: x.name, key: x.key!, rule: parent, holder: x.controller })),
+      plan.add.map((x) => ({ name: x.name, key: x.key, rule: parent, holder: x.controller })),
       opts,
       step,
       (r) => ({ ...r, subtrees: [...(r.subtrees ?? []), rule] }),
     );
-    for (const x of plan.add) await ctx.keyMemory.remember(x.name, x.key!, now());
+    for (const x of plan.add) await ctx.keyMemory.remember(x.name, x.key, now());
     topUpLater(ctx, h);
     await markSynced(ctx, f, [parent]);
     const what = parent.startsWith(GROUP_RULE) ? "the group" : parent;
@@ -150,17 +148,24 @@ export async function listSubtreeRules(ctx: ClientCore, folder: Address): Promis
 
 /**
  * One sync of every subtree rule on a folder: removals first (revoke, then one key refresh, so a removed holder can't
- * read anything written afterwards), then new holders as ordinary stealth shares. Returns whether it changed anything.
+ * read anything written afterwards), then new holders as ordinary stealth shares. Names that couldn't be read are left
+ * as they are, and their rule doesn't count as synced.
  */
-export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | null): Promise<boolean> {
+export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | null): Promise<void> {
   const { h, fk, current } = await managed(ctx, f, step ?? undefined);
   const rules = current.roster.subtrees ?? [];
-  if (!rules.length) return false;
+  if (!rules.length) return;
   const everyone = [...current.roster.managers, ...current.roster.members];
   const remove: RosterMember[] = [];
-  const add: { rule: SubtreeRuleData; holders: SubtreeHolder[] }[] = [];
+  const add: { rule: SubtreeRuleData; holders: ReadyHolder[] }[] = [];
+  const synced: string[] = [];
+  const unread: string[] = [];
   for (const rule of rules) {
-    const plan = planSync(rule, everyone, await holdersOf(ctx, rule.parent, h.address));
+    const holders = await holdersOf(ctx, rule.parent, h.address);
+    const missed = holders.filter((x) => !x.controller).map((x) => x.name);
+    if (missed.length) unread.push(...missed);
+    else synced.push(rule.parent);
+    const plan = planSync(rule, everyone, holders);
     remove.push(...plan.remove);
     if (plan.add.length) add.push({ rule, holders: plan.add });
   }
@@ -170,8 +175,12 @@ export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | n
     const staying = everyone.filter((m) => (m.until === null || m.until > now()) && !removed.has(lower(m.address))).length;
     room = Math.max(0, MAX_GUESTS - staying);
   }
-  await markSynced(ctx, f, rules.map((r) => r.parent));
-  if (!remove.length && !add.length) return false;
+  await markSynced(ctx, f, synced);
+  if (unread.length) step?.({ kind: "check", label: "Couldn't check some names, so they were left as they are", detail: unread.join(", "), ok: false });
+  if (!remove.length && !add.length) {
+    if (!unread.length) step?.({ kind: "check", label: "Team sync", detail: "everyone is up to date", ok: true });
+    return;
+  }
   const run = step ? null : ctx.receipts.start("Team sync");
   const sink = step ?? run!.step;
   try {
@@ -194,17 +203,16 @@ export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | n
           state.h,
           state.fk,
           state.current,
-          fit.map((x) => ({ name: x.name, key: x.key!, rule: rule.parent, holder: x.controller })),
+          fit.map((x) => ({ name: x.name, key: x.key, rule: rule.parent, holder: x.controller })),
           { role: rule.role, until: rule.until, hideFromMembers: rule.hideFromMembers },
           sink,
         );
-        for (const x of fit) await ctx.keyMemory.remember(x.name, x.key!, now());
+        for (const x of fit) await ctx.keyMemory.remember(x.name, x.key, now());
         state = await managed(ctx, f, sink);
       }
     }
     await propagate(ctx, f, sink);
     run?.finish();
-    return true;
   } catch (e) {
     run?.finish(e);
     throw e;
@@ -213,10 +221,7 @@ export async function syncFolder(ctx: ClientCore, f: Address, step: StepSink | n
 
 export async function syncSubtrees(ctx: ClientCore, folder: Address): Promise<void> {
   const f = getAddress(folder);
-  await ctx.receipts.run("Team sync", async (step) => {
-    const changed = await syncFolder(ctx, f, step);
-    if (!changed) step({ kind: "check", label: "Team sync", detail: "everyone is up to date", ok: true });
-  });
+  await ctx.receipts.run("Team sync", (step) => syncFolder(ctx, f, step));
 }
 
 export async function excludeFromSubtree(ctx: ClientCore, folder: Address, parentEnsName: string, memberEnsName: string): Promise<void> {

@@ -1,7 +1,8 @@
 // Shared with me: finding the welcome notes addressed to this user's keys, and listing those folders.
 
 import { type IncomingShare, type Role, type Timestamp } from "@haven/types";
-import { toHex } from "viem";
+import { toHex, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 
 import { listWelcomes, weekBucket } from "../arkiv";
 import { accessOf, roleOf } from "../ens";
@@ -9,51 +10,106 @@ import { driveRegistryAbi } from "../generated";
 import { openWelcome } from "../stealth";
 
 import type { ClientCore } from "./core";
-import { now, lower, ownerNameOf, kindOf, type StoredShare } from "./shared";
+import { STORE, json, lower, now, ownerNameOf, parse, kindOf, type StoredShare } from "./shared";
 import { readFolderSummary, toFolder } from "./folder-state";
 import { shareHolding, storedShares, updateStoredShares } from "./holdings";
 
-/** How many weeks of welcome notes "Shared with me" scans on a first look. */
-const WELCOME_WEEKS = 8;
+/** Weeks of welcome notes "Shared with me" reads each time, so a share given again or changed is noticed. */
+const RECENT_WEEKS = 8;
+/** Arkiv keeps a welcome note for at most 182 days, so a device's first look goes back over all of them. */
+const ALL_WEEKS = 26;
 
-export async function sharedWithMe(ctx: ClientCore, opts?: { since?: Timestamp }): Promise<IncomingShare[]> {
+/** What a share can do now, from least (its access ended) to most. */
+const RANK: (Role | null)[] = [null, "viewer", "editor", "manager"];
+
+/**
+ * The share to use for one folder out of `options` (newest first). Every share has its own address, so someone removed
+ * and added back, or given another role, has several, and only the chain says which of them works: the one with the
+ * most access now, or the newest when they're equal. Null when the chain can't be read.
+ */
+async function bestShare(ctx: ClientCore, options: StoredShare[]): Promise<StoredShare | null> {
+  if (options.length === 1) return options[0]!;
+  try {
+    const ranks = await Promise.all(options.map(async (s) => {
+      const { address } = privateKeyToAccount(s.sk);
+      return RANK.indexOf(roleOf((await accessOf(ctx.sepolia(undefined, address), s.folder, address)).roles));
+    }));
+    return options[ranks.indexOf(Math.max(...ranks))]!;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens this user's welcome notes from `buckets` and keeps, for each folder, the share that works now. */
+async function collectShares(ctx: ClientCore, buckets: number[]): Promise<StoredShare[]> {
   const keys = ctx.requireKeys();
-  const t = now();
-  const from = weekBucket(opts?.since ?? t - WELCOME_WEEKS * 7 * 86_400);
-  const buckets = Array.from({ length: Math.min(weekBucket(t) - from + 1, 26) }, (_, i) => weekBucket(t) - i);
   const welcomes = await listWelcomes(ctx.arkiv(), buckets);
-  const stored = await storedShares(ctx);
-  const known = new Set(stored.map((s) => lower(s.folder)));
+  const held = new Map((await storedShares(ctx)).map((s) => [lower(s.folder), s]));
   // Opening a note is local work; checking who wrote it costs network reads. So every note is tried first, and only
-  // the ones that open (ours) are checked. The same check runs on the same notes before anything is kept, but it no
-  // longer grows with every share anyone has made.
-  const mine = new Map<string, NonNullable<Awaited<ReturnType<typeof openWelcome>>>>();
+  // the ones that open (ours) and aren't the share already held are checked, before anything is kept.
+  const opened = new Map<string, { sk: Hex; mk: Hex }>();
   const candidates: typeof welcomes.records = [];
   for (const w of welcomes.records) {
-    if (known.has(lower(w.folder))) continue;
-    const opened = await openWelcome({
+    const note = await openWelcome({
       spendingPrivateKey: keys.spendingPrivateKey,
       folder: w.folder,
       note: { ephemeralPublicKey: w.ephemeralPub, sealedMemberKey: w.sealedMemberKey },
     });
-    if (!opened) continue;
-    mine.set(lower(w.key), opened);
+    if (!note || note.stealthPrivateKey === held.get(lower(w.folder))?.sk) continue;
+    opened.set(lower(w.key), { sk: note.stealthPrivateKey, mk: toHex(note.memberKey) });
     candidates.push(w);
   }
   const valid = candidates.length ? (await ctx.validator().shareRecords(candidates)).valid : [];
-  const found: StoredShare[] = [];
+  const byFolder = new Map<string, StoredShare[]>();
   for (const w of valid) {
-    const opened = mine.get(lower(w.key));
-    if (!opened || known.has(lower(w.folder))) continue;
-    found.push({ folder: w.folder, sk: opened.stealthPrivateKey, mk: toHex(opened.memberKey), seen: w.createdAt });
-    known.add(lower(w.folder));
+    const id = lower(w.folder);
+    const current = held.get(id);
+    if (!byFolder.has(id)) byFolder.set(id, current ? [current] : []);
+    byFolder.get(id)!.push({ folder: w.folder, ...opened.get(lower(w.key))!, seen: w.createdAt });
   }
-  if (found.length) {
-    await updateStoredShares(ctx, (list) => {
-      for (const f of found) if (!list.some((x) => lower(x.folder) === lower(f.folder))) list.push(f);
-    });
-    stored.push(...found);
+  const chosen: StoredShare[] = [];
+  for (const [id, options] of byFolder) {
+    options.sort((a, b) => b.seen - a.seen);
+    const best = (await bestShare(ctx, options)) ?? held.get(id) ?? options[0]!;
+    if (best !== held.get(id)) chosen.push(best);
   }
+  if (!chosen.length) return storedShares(ctx);
+  return updateStoredShares(ctx, (list) => {
+    for (const { folder, sk, mk, seen } of chosen) {
+      const old = list.find((s) => lower(s.folder) === lower(folder));
+      if (!old) {
+        list.push({ folder, sk, mk, seen });
+        continue;
+      }
+      // Subfolders that follow a folder borrow its key (adoptInherited) and are listed after it, so they move with it;
+      // a subfolder getting a share of its own moves alone. What's remembered about each folder stays: its name, and
+      // the key copies that open its older files.
+      const users = list.filter((s) => s.sk === old.sk);
+      for (const s of users[0] === old ? users : [old]) {
+        Object.assign(s, { sk, mk });
+        ctx.holdings.delete(lower(s.folder));
+      }
+      old.seen = seen;
+    }
+    return list;
+  });
+}
+
+/**
+ * The first week this device still has to read welcome notes from: all of them until one full look has worked, then
+ * the recent weeks, or further back if it has been away for longer.
+ */
+async function scanFrom(ctx: ClientCore, week: number): Promise<number> {
+  const scanned = parse<number>(await ctx.cfg.storage.get(STORE.scanned));
+  return scanned === null ? week - ALL_WEEKS : Math.max(week - ALL_WEEKS, Math.min(scanned, week - RECENT_WEEKS));
+}
+
+export async function sharedWithMe(ctx: ClientCore, opts?: { since?: Timestamp }): Promise<IncomingShare[]> {
+  const keys = ctx.requireKeys();
+  const week = weekBucket(now());
+  const from = opts?.since === undefined ? await scanFrom(ctx, week) : Math.max(week - ALL_WEEKS, weekBucket(opts.since));
+  const stored = await collectShares(ctx, Array.from({ length: week - from + 1 }, (_, i) => week - i));
+  if (opts?.since === undefined && ctx.keys === keys) await ctx.cfg.storage.set(STORE.scanned, json(week));
   const since = opts?.since ?? 0;
   const wanted = stored.filter((s) => s.seen >= since);
   // Three at a time, each tried again on a slow moment; a share that still can't be read stays listed instead of

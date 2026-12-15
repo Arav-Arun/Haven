@@ -11,7 +11,7 @@ const COPY: Record<DriveErrorCode, { title: string; detail: string }> = {
   WALLET_NOT_SUPPORTED: {
     title: "This wallet can't sign in",
     detail:
-      "Smart-contract wallets, and wallets that sign the same message differently each time, can't rebuild your keys. Connect a regular wallet instead, or try Haven without one.",
+      "Smart-contract wallets, and wallets that sign the same message differently each time, can't rebuild your keys. Connect a regular wallet instead.",
   },
   KEY_MISMATCH: {
     title: "This sign-in gives different keys",

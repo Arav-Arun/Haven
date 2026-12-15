@@ -1,14 +1,13 @@
-// Share links (an ENS subname that expires, plus a sealed bundle on Arkiv) and mounts (aliasing a shared folder
-// into your own tree).
+// Share links: an ENS subname that expires, plus a sealed bundle on Arkiv.
 
-import { DriveError, type Address, type DownloadOptions, type FileEntry, type Hex, type ShareLink, type Timestamp } from "@haven/types";
+import { DriveError, type DownloadOptions, type FileEntry, type Hex, type ShareLink, type Timestamp } from "@haven/types";
 import { getAddress, hexToBytes, toHex } from "viem";
 
 import { linkOp, listLinks, writeEntities } from "../arkiv";
 import { randomBytes } from "../crypto";
-import { createLinkName, labelId, mountFolder } from "../ens";
+import { createLinkName, labelId } from "../ens";
 import { driveRegistryAbi } from "../generated";
-import { checkUserLabel, nameNode } from "../naming";
+import { nameNode } from "../naming";
 import { contentBlob } from "../file-content";
 import { openLinkBundle, sealLinkBundle } from "../records";
 import { downloadEncrypted } from "../swarm";
@@ -81,17 +80,4 @@ export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file:
 export async function openLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; blob: Blob }> {
   const link = await prepareLink(ctx, url);
   return { file: link.file, blob: await link.download() };
-}
-
-export async function mount(ctx: ClientCore, folder: Address, label: string): Promise<void> {
-  const keys = ctx.requireKeys();
-  if (!ctx.driveRoot) throw new DriveError("NOT_SIGNED_IN", "Claim a name first.");
-  const f = getAddress(folder);
-  const target = await getFolder(ctx, f);
-  if (target.kind === "room") throw new DriveError("NOT_AUTHORIZED", "Rooms can't be mounted: it would publish a link to you.");
-  await ctx.receipts.run(`Mount ${target.displayName}`, async (step) => {
-    checkUserLabel(label);
-    await ensureGas(ctx, { folder: ctx.driveRoot!, key: keys.driveKey, address: keys.driveAddress, seal: new Uint8Array(32), source: "own" }, { sepolia: true }, step);
-    await mountFolder(ctx.sepoliaWriter(keys.driveKey, step), { driveRoot: ctx.driveRoot!, owner: keys.driveAddress, label, target: f }, step);
-  });
 }

@@ -52,13 +52,17 @@ export function readKeyLog(ctx: ClientCore, name: string, step?: StepSink, isola
   return read;
 }
 
-/** A name's key log, checked: controller now, valid chain, ignored (forged) entries, and the haven.key record. */
+/**
+ * A name's key log, checked: controller now, valid chain, ignored (forged) entries, and the haven.key record. Throws
+ * when the controller or the record can't be read. Without the controller every entry looks forged, and the name would
+ * seem to have no key; without the record, a key that disagrees with it would pass as a name that has none.
+ */
 async function readKeyLogFresh(ctx: ClientCore, name: string, step?: StepSink, isolationKey?: string): Promise<KeyLogRead> {
   const sep = ctx.sepolia(step, isolationKey);
   const [controller, page, havenKey] = await Promise.all([
-    nameController(sep, name).catch(() => null),
+    nameController(sep, name),
     listKeyLog(ctx.arkiv(step, isolationKey), name),
-    getHavenKey(sep, name).catch(() => null),
+    getHavenKey(sep, name),
   ]);
   const checked = await checkKeyLog(page.records, controller);
   return { name, controller, checked, havenKey, current: currentKey(checked.chain) };

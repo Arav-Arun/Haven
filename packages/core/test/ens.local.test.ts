@@ -19,10 +19,10 @@ import {
   historyOf,
   isLabelAvailable,
   listChildren,
-  mountFolder,
   NO_END,
   planDrive,
   randomLabel,
+  registerName,
   registerTx,
   revokeAccess,
   ROLE_DRIVE_READ,
@@ -32,7 +32,6 @@ import {
   roleOf,
   sendTxs,
   serialSends,
-  sweep,
   wasAllowed,
   wasAllowedMany,
 } from "../src/ens";
@@ -78,14 +77,14 @@ describe("folders and names", () => {
     expect(await isLabelAvailable(chain.public, root, randomLabel("f"))).toBe(true);
 
     const link = await createLinkName(K.writer, { folder: folder.registry, owner: K.address, expiresAt: (await chain.now()) + 3600 });
-    const mounted = randomLabel("f");
-    await mountFolder(K.writer, { driveRoot: root, owner: K.address, label: mounted, target: folder.registry });
+    const alias = randomLabel("f"); // a second name for the same folder
+    await registerName(K.writer, { parent: root, owner: K.address, label: alias, subregistry: folder.registry, expiry: NO_END });
 
     // tiny ranges force the halving/paging path too
     const children = await listChildren(chain.public, root, { fromBlock: blockNumber, maxRange: 2n });
-    expect(children.map((c) => c.label).sort()).toEqual([folder.label, mounted].sort());
+    expect(children.map((c) => c.label).sort()).toEqual([folder.label, alias].sort());
     expect(children.find((c) => c.label === folder.label)?.registry).toBe(folder.registry);
-    expect(children.find((c) => c.label === mounted)?.registry).toBe(folder.registry);
+    expect(children.find((c) => c.label === alias)?.registry).toBe(folder.registry);
     const inFolder = await listChildren(chain.public, folder.registry, { fromBlock: blockNumber });
     expect(inFolder).toEqual([expect.objectContaining({ label: link.label, registry: null })]);
 
@@ -255,8 +254,7 @@ describe("access that ends", () => {
       await wasAllowedMany(chain.public, registry, [viewer, viewer, viewer], ROLE_DRIVE_READ, [start - 10, t, start + 100]),
     ).toEqual([false, true, false]);
 
-    // the expired grant still holds a slot until anyone sweeps it; the history stays
-    await sweep(K.writer, registry, viewer);
+    // the history stays after the grant ends
     expect(await historyOf(chain.public, registry, viewer)).toHaveLength(1);
     expect(await wasAllowed(chain.public, registry, viewer, ROLE_DRIVE_READ, t)).toBe(true);
   });

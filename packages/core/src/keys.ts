@@ -151,7 +151,7 @@ export function isContractWallet(code: Hex | undefined): boolean {
   return !code.toLowerCase().startsWith(DELEGATION_PREFIX);
 }
 
-const NOT_SUPPORTED = "This wallet can't create stable keys. Use passkey sign-in instead.";
+const NOT_SUPPORTED = "This wallet can't create stable keys. Connect a regular wallet instead.";
 
 export interface WalletSignInCheck {
   appOrigin: string;
@@ -239,12 +239,10 @@ export async function keyMaterialFrom(
       return { kind: "passkey", prf: source.prfOutput };
     case "random":
       return randomMaterial();
-    case "seed":
-      return importSeed(source.seed);
   }
 }
 
-// ---------------------------------------------------------------- seed export
+// ---------------------------------------------------------------- the seed as bytes, as a signed-in device stores it
 
 const SEED_FORMAT_VERSION = 1;
 const KIND_CODES = { wallet: 0, passkey: 1, random: 2 } as const;

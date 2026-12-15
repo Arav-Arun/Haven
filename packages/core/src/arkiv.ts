@@ -166,25 +166,6 @@ export const ZkFileSchema = defineSchema("haven.zkfile", {
 /** Written instead of an empty string (Arkiv attributes are either set or absent). */
 export const NONE = "none";
 
-export const SCHEMA_NAMES = [
-  "haven.file",
-  "haven.welcome",
-  "haven.keycopy",
-  "haven.roster",
-  "haven.rotation",
-  "haven.refresh",
-  "haven.link",
-  "haven.tomb",
-  "haven.keylog",
-  "haven.device",
-  "haven.release",
-  "haven.unrelease",
-  "haven.rebuild",
-  "haven.zkjoin",
-  "haven.zkfile",
-] as const;
-export type SchemaName = (typeof SCHEMA_NAMES)[number];
-
 // ---------------------------------------------------------------- clients
 
 export type ArkivReader = PublicArkivClient<Transport, Chain>;
@@ -478,15 +459,6 @@ export function rotationOp(v: {
     },
     expiration: ExpirationTime.max(),
     flags: RENEWED,
-  };
-}
-
-export function refreshOp(v: { folder: Address; group: Address; reason: Uint8Array }): CreateOp {
-  return {
-    schema: RefreshSchema,
-    values: { folder: addr(v.folder), group: addr(v.group), reason: v.reason },
-    expiration: ExpirationTime.fromDays(30),
-    flags: FIXED,
   };
 }
 

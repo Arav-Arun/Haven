@@ -63,6 +63,19 @@ contract DriveRegistryTest is DriveFixture {
         assertEq(room.roles(0, kRoom) & UPGRADE, 0);
     }
 
+    /// The client's writerCount (packages/core/src/ens.ts) reads the number of writers this way, owner included.
+    function test_writerCount_readFromAssignees() public {
+        (uint256 counts,) = reg.getAssigneeCount(0, WRITE);
+        assertEq(counts / WRITE, 1);
+        vm.startPrank(K);
+        reg.grantRolesUntil(VIEWER, X, NO_END);
+        (counts,) = reg.getAssigneeCount(0, WRITE);
+        assertEq(counts / WRITE, 1);
+        reg.grantRolesUntil(EDITOR, X, NO_END);
+        (counts,) = reg.getAssigneeCount(0, WRITE);
+        assertEq(counts / WRITE, 2);
+    }
+
     function test_init_rejectsZeroKey_andRunsOnce() public {
         vm.prank(K);
         vm.expectRevert(InvalidOwner.selector);

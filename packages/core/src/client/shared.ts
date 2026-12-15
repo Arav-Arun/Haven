@@ -29,6 +29,7 @@ export const STORE = {
   name: "name",
   root: "root",
   shares: "shares",
+  scanned: "scanned-week",
   rooms: "rooms",
   device: "device",
   tofu: "tofu",
