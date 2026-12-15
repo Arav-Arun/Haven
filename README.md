@@ -1,5 +1,4 @@
 <h1 align="center">
-  <img src="apps/web/public/favicon.png" width="48" alt="" /><br>
   Haven
 </h1>
 
