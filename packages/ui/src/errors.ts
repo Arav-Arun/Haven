@@ -28,12 +28,24 @@ const COPY: Record<DriveErrorCode, { title: string; detail: string }> = {
     title: "Waiting for the owner to refresh access",
     detail: "Someone was removed, so new keys are needed before anyone can add files. A manager's app does this when it next opens.",
   },
-  TOO_LARGE: { title: "That file is too large", detail: "Files can be up to 32 MB." },
+  TOO_LARGE: { title: "That file is too large", detail: "Files can be up to 256 MiB." },
   NOT_FOUND: { title: "Not found", detail: "It may have been removed, or the link has ended." },
   RATE_LIMITED: { title: "Too many requests", detail: "Wait a minute and try again." },
   NETWORK: {
     title: "Couldn't reach the network",
-    detail: "Check the private network status at the top of the page, then try again.",
+    detail: "Check the private network in Settings, then try again.",
+  },
+  PRIVATE_DOWNLOAD_FAILED: {
+    title: "The private route couldn’t download this file",
+    detail: "Retry or download directly through the storage gateway.",
+  },
+  STORAGE_UNAVAILABLE: {
+    title: "Couldn’t reach file storage",
+    detail: "The storage gateway may be down or busy. Try again shortly.",
+  },
+  STORAGE_MISSING: {
+    title: "The encrypted file is missing from storage",
+    detail: "If storage expired, upload the original again once uploads are available.",
   },
   UNKNOWN: { title: "Something went wrong", detail: "Try again. If it keeps happening, check the receipts for the failing step." },
 };

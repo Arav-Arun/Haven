@@ -1,7 +1,7 @@
 // Share links (an ENS subname that expires, plus a sealed bundle on Arkiv) and mounts (aliasing a shared folder
 // into your own tree).
 
-import { DriveError, type Address, type FileEntry, type ShareLink, type Timestamp } from "@haven/types";
+import { DriveError, type Address, type DownloadOptions, type FileEntry, type Hex, type ShareLink, type Timestamp } from "@haven/types";
 import { getAddress, hexToBytes, toHex } from "viem";
 
 import { linkOp, listLinks, writeEntities } from "../arkiv";
@@ -39,7 +39,7 @@ export async function createLink(ctx: ClientCore, file: FileEntry, expiresAt: Ti
   });
 }
 
-export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: () => Promise<Blob> }> {
+export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: (options?: DownloadOptions) => Promise<Blob> }> {
   const u = new URL(url);
   const ensName = u.searchParams.get("n") ?? "";
   const secretHex = u.hash.replace(/^#/, "");
@@ -70,10 +70,10 @@ export async function prepareLink(ctx: ClientCore, url: string): Promise<{ file:
       arkivKey: record.key,
     },
     expiresAt,
-    async download() {
+    async download(options) {
       if (expiresAt <= now()) throw new DriveError("EXPIRED", "This link has ended.");
-      const sealed = await downloadEncrypted(ctx.swarm(), bundle.swarmRef);
-      return contentBlob(bundle, sealed, (ref) => downloadEncrypted(ctx.swarm(), ref));
+      const get = (ref: Hex) => downloadEncrypted(ctx.swarm(), ref, undefined, undefined, options);
+      return contentBlob(bundle, await get(bundle.swarmRef), get);
     },
   };
 }

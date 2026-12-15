@@ -130,7 +130,7 @@ export class ClientCore {
     this.savedLoaded = this.loadSaved();
     // When an action finishes (it may have written through the API too), the next read is fresh.
     this.receipts.on((r) => {
-      if (r.done) this.clearReadCaches();
+      if (r.done && r.action !== "Download file") this.clearReadCaches();
     });
   }
 

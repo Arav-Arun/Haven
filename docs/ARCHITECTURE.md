@@ -39,7 +39,7 @@ Dependencies only point down: `apps/*` â†’ `packages/ui`, `packages/platform` â†
 - The API shares concurrent chain head requests and matching public registration reads. Each process keeps up to 32 successful 50,000-block pages of at most 256 KiB each for 60 seconds, excluding the recent 12-block window. Folder reads, membership checks and writes bypass this cache. Set `SEPOLIA_LOGS_RPC_URL` to a comma-separated list of providers that retain deployment history when the primary RPC limits log queries.
 - ENS log scans shrink only when a provider rejects the query range or result size. Subregistry lookups use bounded Multicall payloads. The gateway limits JSON-RPC requests to 1 MiB and 50 calls, meters each valid call, and sets a deadline for each upstream request.
 - The upload API verifies the folder against the ENS factory before checking the signer's current write permission. The browser keeps decrypted view caches and activity receipts in memory and deletes legacy plaintext entries when the app opens.
-- A request sent through Anon-RPC stays on the selected private transport when an exit is unavailable. Local endpoints and file transfers that the configured transport cannot carry use the direct route described in receipts.
+- A request sent through Anon-RPC stays on the selected private transport when an exit is unavailable. Local endpoints and file transfers that the configured transport cannot carry use the direct route described in receipts. If a private file transfer fails, a user can explicitly retry that one file through the storage gateway. The gateway sees the IP address and encrypted reference, and Haven still decrypts on the device.
 
 ## Registry versions
 

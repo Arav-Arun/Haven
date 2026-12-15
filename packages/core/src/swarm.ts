@@ -5,7 +5,7 @@
 //   folder:   "download whole folder" fetches every file, so the node can't tell which one you wanted.
 // The signed-upload format lives here so the API verifies exactly what the client signs.
 
-import { DriveError, type AnonFetch, type Address, type Hex } from "@haven/types";
+import { DriveError, type AnonFetch, type Address, type DownloadOptions, type Hex } from "@haven/types";
 import { getAddress, isAddress, isHex, type LocalAccount, recoverMessageAddress, toHex } from "viem";
 
 import { sha256 } from "./crypto";
@@ -105,15 +105,15 @@ export interface SwarmConfig {
 }
 
 /** The fetch to use for API and Bee calls, and the route step that says how the call went. */
-function httpsRoute(config: SwarmConfig, label: string, isolationKey?: string) {
+function httpsRoute(config: SwarmConfig, endpoint: string, label: string, isolationKey?: string, route?: DownloadOptions["route"]) {
   const status = config.anon.status();
-  if (config.anon.supportsAnyHttps && anonCanReach(config.apiUrl) && anonCanReach(config.beeUrl)) {
+  if (route !== "direct" && status.network !== "off" && config.anon.supportsAnyHttps && anonCanReach(endpoint)) {
     return {
       fetch: isolationKey ? config.anon.isolated(isolationKey) : config.anon.fetch,
       step: {
         kind: "route" as const,
         label,
-        route: status.network === "off" ? ("direct" as const) : ("anon" as const),
+        route: "anon" as const,
         network: status.network,
         ...(isolationKey ? { isolationKey } : {}),
       },
@@ -125,19 +125,6 @@ function httpsRoute(config: SwarmConfig, label: string, isolationKey?: string) {
     fetch: config.directFetch ?? globalThis.fetch.bind(globalThis),
     step: { kind: "route" as const, label, route: "direct" as const, network: status.network },
   };
-}
-
-/** Chooses the route before sending and reports it in the receipt. */
-async function routedCall(
-  config: SwarmConfig,
-  label: string,
-  isolationKey: string | undefined,
-  step: StepSink,
-  call: (f: typeof fetch) => Promise<Response>,
-): Promise<Response> {
-  const route = httpsRoute(config, label, isolationKey);
-  step(route.step);
-  return call(route.fetch);
 }
 
 function trimSlash(url: string): string {
@@ -174,15 +161,15 @@ export async function uploadEncrypted(
     throw new DriveError("UNKNOWN", "only padded ciphertext may be uploaded");
   }
   const auth = await signUpload(writer, folder, padded);
+  const route = httpsRoute(config, config.apiUrl, "Upload to Swarm (via API)", isolationKey);
+  step(route.step);
   let response: Response;
   try {
-    response = await routedCall(config, "Upload to Swarm (via API)", isolationKey, step, (f) =>
-      f(`${trimSlash(config.apiUrl)}/upload`, {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream", ...uploadHeaders(auth) },
-        body: new Uint8Array(padded),
-      }),
-    );
+    response = await route.fetch(`${trimSlash(config.apiUrl)}/upload`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", ...uploadHeaders(auth) },
+      body: new Uint8Array(padded),
+    });
   } catch (error) {
     throw new DriveError("NETWORK", `upload: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -233,20 +220,36 @@ export async function downloadEncrypted(
   ref: Hex,
   step: StepSink = ignoreSteps,
   isolationKey?: string,
+  options?: DownloadOptions,
 ): Promise<Uint8Array> {
+  const reference = normalizeRef(ref);
+  const route = httpsRoute(config, config.beeUrl, "Download from Swarm", isolationKey, options?.route);
+  const unavailable = () => new DriveError(route.step.route === "anon" ? "PRIVATE_DOWNLOAD_FAILED" : "STORAGE_UNAVAILABLE");
+  step(route.step);
   let response: Response;
   try {
-    response = await routedCall(config, "Download from Swarm", isolationKey, step, (f) =>
-      f(`${trimSlash(config.beeUrl)}/bytes/${normalizeRef(ref).slice(2)}`, {
-        credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
-      }),
-    );
-  } catch (error) {
-    throw new DriveError("NETWORK", `download: ${error instanceof Error ? error.message : String(error)}`);
+    response = await route.fetch(`${trimSlash(config.beeUrl)}/bytes/${reference.slice(2)}`, {
+      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+      // Bound direct fetches and stalled response bodies. The private transports have their own timeouts.
+      ...(route.step.route === "direct" ? { signal: AbortSignal.timeout(60_000) } : {}),
+    });
+  } catch {
+    throw unavailable();
   }
-  if (!response.ok) throw httpError(response.status, "download");
-  const bytes = await readPadded(response);
-  step({ kind: "swarm", label: "Encrypted file fetched", ref: normalizeRef(ref), paddedBytes: bytes.length, ok: true });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    if (response.status === 404 || response.status === 410) throw new DriveError("STORAGE_MISSING");
+    if (response.status >= 500 || response.status === 408) throw unavailable();
+    throw httpError(response.status, "download");
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readPadded(response);
+  } catch (error) {
+    if (error instanceof DriveError) throw error;
+    throw unavailable();
+  }
+  step({ kind: "swarm", label: "Encrypted file fetched", ref: reference, paddedBytes: bytes.length, ok: true });
   return bytes;
 }
 

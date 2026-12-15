@@ -1,6 +1,6 @@
 // Files: listing (with every version), encrypted uploads, downloads and deletes.
 
-import { DriveError, type Address, type FileEntry, type Hex } from "@haven/types";
+import { DriveError, type Address, type DownloadOptions, type FileEntry, type Hex } from "@haven/types";
 import { getAddress, isAddressEqual, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
@@ -229,11 +229,13 @@ export async function cached(ctx: ClientCore, file: FileEntry) {
   return hit as { record: FileRecord & { createdAt: number }; meta: FileMeta };
 }
 
-export async function download(ctx: ClientCore, file: FileEntry): Promise<Blob> {
-  const { meta, record } = await cached(ctx, file);
-  const h = await holding(ctx, getAddress(file.folder));
-  const blob = await downloadEncrypted(ctx.swarm(), record.swarmRef, undefined, h.address);
-  return contentBlob(meta, blob, (ref) => downloadEncrypted(ctx.swarm(), ref, undefined, h.address));
+export async function download(ctx: ClientCore, file: FileEntry, options?: DownloadOptions): Promise<Blob> {
+  return ctx.receipts.run("Download file", async (step) => {
+    const { meta, record } = await cached(ctx, file);
+    const h = await holding(ctx, getAddress(file.folder));
+    const get = (ref: Hex) => downloadEncrypted(ctx.swarm(), ref, step, h.address, options);
+    return contentBlob(meta, await get(record.swarmRef), get);
+  });
 }
 
 async function folderRoots(ctx: ClientCore, folder: Address) {

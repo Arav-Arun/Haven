@@ -149,6 +149,9 @@ export type DriveErrorCode =
   | "NOT_FOUND"
   | "RATE_LIMITED"
   | "NETWORK"
+  | "PRIVATE_DOWNLOAD_FAILED"
+  | "STORAGE_UNAVAILABLE"
+  | "STORAGE_MISSING"
   | "UNKNOWN";
 
 export class DriveError extends Error {
@@ -180,6 +183,11 @@ export type SignInSource =
   | { kind: "random" }                                          // "Try it"
   | { kind: "seed"; seed: Uint8Array };                         // extension pairing
 
+/** An explicit direct retry for one encrypted file. The selected network stays unchanged. */
+export interface DownloadOptions {
+  route?: "direct";
+}
+
 export interface DriveClient {
   // session
   signInMessage(address: Address): string;
@@ -202,7 +210,7 @@ export interface DriveClient {
   // files
   listFiles(folder: Address): Promise<FileEntry[]>;
   upload(folder: Address, file: Blob, name: string, onProgress?: (fraction: number) => void): Promise<FileEntry>;
-  download(file: FileEntry): Promise<Blob>;
+  download(file: FileEntry, options?: DownloadOptions): Promise<Blob>;
   downloadFolder(folder: Address, onProgress?: (fraction: number) => void): Promise<Map<string, Blob>>;
   deleteFile(file: FileEntry): Promise<void>;
   listVersions(folder: Address, fileId: string): Promise<FileEntry[]>;

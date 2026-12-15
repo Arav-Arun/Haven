@@ -5,7 +5,7 @@
 // DriveClient. They are exactly the optional members the add-ons spec lists, plus a few fields the UI needed
 // (marked). docs/requests-b.md asks for them to be copied into @haven/types on main once both people agree.
 
-import type { Address, DriveClient, FileEntry, Member, Hex, Role, ShareOptions, Timestamp } from "@haven/types";
+import type { Address, DriveClient, DownloadOptions, FileEntry, Member, Hex, Role, ShareOptions, Timestamp } from "@haven/types";
 
 // ---------------------------------------------------------------- F1
 
@@ -120,7 +120,7 @@ export interface FileProof {
 export interface HavenClient extends DriveClient {
   streamFolder(folder: Address, onProgress?: (fraction: number) => void): AsyncIterable<{ name: string; chunks: AsyncIterable<Uint8Array> }>;
   /** Checks a file link and opens its metadata before downloading the encrypted content. */
-  prepareLink(url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: () => Promise<Blob> }>;
+  prepareLink(url: string): Promise<{ file: FileEntry; expiresAt: Timestamp; download: (options?: DownloadOptions) => Promise<Blob> }>;
 
   /**
    * Hears when the client signs itself out on its own: restore() opens with what the device knows and checks it

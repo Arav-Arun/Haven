@@ -1,7 +1,7 @@
 "use client";
 
 import type { HavenClient, LiveStatus } from "@haven/core";
-import type { Address, FileEntry, Folder, Receipt, Timestamp } from "@haven/types";
+import type { Address, DownloadOptions, FileEntry, Folder, Receipt, Timestamp } from "@haven/types";
 import {
   Button,
   Dialog,
@@ -30,6 +30,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { config } from "@/lib/config";
+import { FileTransferError } from "./FileTransferError";
 import { useDrive, useLoad } from "@/lib/drive";
 import { AnonymousUploads, ProofDialog } from "./AnonymousUploads";
 
@@ -118,7 +119,19 @@ function LinkDialog({ client, file, onClose }: { client: HavenClient; file: File
 
 function VersionsDialog({ client, file, onClose }: { client: HavenClient; file: FileEntry; onClose: () => void }) {
   const versions = useLoad((c) => c.listVersions(file.folder, file.fileId), [file.folder, file.fileId]);
-  const [error, setError] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ file: FileEntry; error: unknown } | null>(null);
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const download = async (entry: FileEntry, options?: DownloadOptions) => {
+    setFailure(null);
+    setDownloading(entry.arkivKey);
+    try {
+      saveBlob(await client.download(entry, options), entry.name ?? "file");
+    } catch (error) {
+      setFailure({ file: entry, error });
+    } finally {
+      setDownloading(null);
+    }
+  };
   return (
     <Dialog open onClose={onClose} title={`Versions of ${file.name}`}>
       {versions.loading && <Skeleton rows={2} />}
@@ -134,7 +147,9 @@ function VersionsDialog({ client, file, onClose }: { client: HavenClient; file: 
               {v.readable && (
                 <Button
                   variant="quiet"
-                  onClick={() => client.download(v).then((b) => saveBlob(b, v.name ?? "file"), setError)}
+                  pending={downloading === v.arkivKey}
+                  disabled={downloading !== null}
+                  onClick={() => void download(v)}
                 >
                   Download
                 </Button>
@@ -143,7 +158,7 @@ function VersionsDialog({ client, file, onClose }: { client: HavenClient; file: 
           ))}
         </ul>
       )}
-      <ErrorNote error={error} />
+      {failure && <FileTransferError error={failure.error} retry={(options) => void download(failure.file, options)} />}
     </Dialog>
   );
 }
@@ -223,7 +238,8 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [zipProgress, setZipProgress] = useState<number | null>(null);
   const [zipError, setZipError] = useState<unknown>(null);
-  const [fileError, setFileError] = useState<unknown>(null);
+  const [fileFailure, setFileFailure] = useState<{ file: FileEntry; error: unknown } | null>(null);
+  const downloadRequest = useRef(0);
   // Anonymous uploads are on by default; they apply once the folder has enough writers to hide among.
   const [anonymous, setAnonymous] = useState(true);
   const [anonReady, setAnonReady] = useState(false);
@@ -256,14 +272,24 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
     else enqueueFiles(list, anonymous && anonReady);
   };
 
-  const open = async (file: FileEntry) => {
+  const open = async (file: FileEntry, options?: DownloadOptions) => {
     const pending = { file, blob: null, error: null };
     setPreview(pending);
     try {
-      const blob = await client.download(file);
+      const blob = await client.download(file, options);
       setPreview((current) => current === pending ? { file, blob, error: null } : current);
     } catch (error) {
       setPreview((current) => current === pending ? { file, blob: null, error } : current);
+    }
+  };
+
+  const download = async (file: FileEntry, options?: DownloadOptions) => {
+    const request = ++downloadRequest.current;
+    setFileFailure(null);
+    try {
+      saveBlob(await client.download(file, options), file.name ?? "file");
+    } catch (error) {
+      if (request === downloadRequest.current) setFileFailure({ file, error });
     }
   };
 
@@ -396,7 +422,13 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
           </div>
           {files.loading && !files.data && <Skeleton />}
           <ErrorNote error={files.error} />
-          <ErrorNote error={fileError} />
+          {fileFailure && (
+            <FileTransferError
+              label={fileFailure.file.name ?? "Download failed"}
+              error={fileFailure.error}
+              retry={(options) => void download(fileFailure.file, options)}
+            />
+          )}
           {files.data?.length === 0 && <p className="text-sm text-muted">No files yet.{canWrite ? " Drop some above." : ""}</p>}
           {files.data && (
             <FileRows
@@ -404,10 +436,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
               now={now}
               accessUntil={f.myAccess?.until ?? null}
               onPreview={open}
-              onDownload={(file) => {
-                setFileError(null);
-                client.download(file).then((b) => saveBlob(b, file.name ?? "file"), setFileError);
-              }}
+              onDownload={(file) => void download(file)}
               onVersions={setVersionsOf}
               onLink={canManage ? setShareTarget : undefined}
               onDelete={canManage ? setDeleting : undefined}
@@ -562,7 +591,7 @@ export function FolderView({ client, folder }: { client: HavenClient; folder: Ad
       {preview && (
         <Dialog open wide onClose={() => setPreview(null)} title={preview.file.name ?? "File"}>
           {!preview.blob && !preview.error && <Skeleton rows={4} />}
-          <ErrorNote error={preview.error} />
+          <FileTransferError error={preview.error} retry={(options) => void open(preview.file, options)} />
           {preview.blob && (
             <FilePreview
               blob={preview.blob}

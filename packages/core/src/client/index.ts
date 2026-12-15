@@ -10,7 +10,7 @@
 // This file is only the public surface: each method hands off to the module that does the work, so it reads as a
 // map of the client. Shared state and transports live in core.ts; docs/ARCHITECTURE.md walks through each flow.
 
-import { type Address, type DriveConfig, type FileEntry, type Folder, type Identity, type IncomingShare, type Member, type PublicView, type Receipt, type ShareLink, type ShareOptions, type SignInSource, type Timestamp } from "@haven/types";
+import { type Address, type DriveConfig, type DownloadOptions, type FileEntry, type Folder, type Identity, type IncomingShare, type Member, type PublicView, type Receipt, type ShareLink, type ShareOptions, type SignInSource, type Timestamp } from "@haven/types";
 import type { AnonymousWriters, FileProof, HavenClient, DeviceInfo, KeyInfo, LiveEvent, LiveStatus, SignTypedData, SubtreePreview, SubtreeRule } from "../extras";
 import { type EpochKey } from "../epochs";
 
@@ -101,8 +101,8 @@ class Client implements HavenClient {
   fileProof(file: FileEntry): Promise<FileProof | null> {
     return files.fileProof(this.ctx, file);
   }
-  download(file: FileEntry): Promise<Blob> {
-    return files.download(this.ctx, file);
+  download(file: FileEntry, options?: DownloadOptions): Promise<Blob> {
+    return files.download(this.ctx, file, options);
   }
   streamFolder(folder: Address, onProgress?: (fraction: number) => void) {
     return files.streamFolder(this.ctx, folder, onProgress);

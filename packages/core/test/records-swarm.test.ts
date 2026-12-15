@@ -251,6 +251,44 @@ describe("swarm client", () => {
     }
   });
 
+  it("only tries a direct download when explicitly selected after a private failure", async () => {
+    const ref = toHex(randomBytes(32));
+    const bytes = new Uint8Array(PAD_BUCKETS[0]);
+    const throughPrivate = async () => { throw new Error("response too large for exit"); };
+    const network = { ...anon(true), isolated: () => throughPrivate, fetch: throughPrivate };
+    const routes: ReceiptStep[] = [];
+    let directCalls = 0;
+    const config = {
+      apiUrl: base,
+      beeUrl: "https://storage.example",
+      anon: network,
+      directFetch: async (_: RequestInfo | URL, init?: RequestInit) => {
+        expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
+        directCalls++;
+        return new Response(bytes);
+      },
+    };
+    const report = (step: ReceiptStep) => routes.push(step);
+    await expect(downloadEncrypted(config, ref, report, "member")).rejects.toMatchObject({ code: "PRIVATE_DOWNLOAD_FAILED" });
+    expect(directCalls).toBe(0);
+    expect(await downloadEncrypted(config, ref, report, "member", { route: "direct" })).toEqual(bytes);
+    expect(directCalls).toBe(1);
+    expect(network.status()).toMatchObject({ network: "nym", state: "ready" });
+    expect(routes.slice(0, 2)).toEqual([
+      expect.objectContaining({ route: "anon", isolationKey: "member" }),
+      expect.objectContaining({ route: "direct", network: "nym" }),
+    ]);
+  });
+
+  it("distinguishes an unavailable gateway from missing encrypted bytes", async () => {
+    const ref = toHex(randomBytes(32));
+    const fromStatus = (status: number) => ({
+      apiUrl: base, beeUrl: base, anon: anon(false), directFetch: async () => new Response(null, { status }),
+    });
+    await expect(downloadEncrypted(fromStatus(503), ref)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE" });
+    await expect(downloadEncrypted(fromStatus(410), ref)).rejects.toMatchObject({ code: "STORAGE_MISSING" });
+  });
+
   it("cancels overflowing Bee streams with and without a declared length", async () => {
     for (const length of [null, PAD_BUCKETS[0], MAX_UPLOAD_BYTES + 1]) {
       let cancelled = false;
@@ -291,7 +329,7 @@ describe("swarm client", () => {
     const config = { apiUrl: base, beeUrl: base, anon: anon(true) };
     await expect(uploadEncrypted(config, writer, folder, randomBytes(1000))).rejects.toThrow("padded");
     await expect(downloadEncrypted(config, `0x${"f".repeat(64)}`)).rejects.toThrow("not a padded");
-    await expect(downloadEncrypted(config, `0x${"e".repeat(64)}`)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(downloadEncrypted(config, `0x${"e".repeat(64)}`)).rejects.toMatchObject({ code: "STORAGE_MISSING" });
     // a signature over a different body is refused by the server
     const blob = await encryptPadded(randomBytes(32), randomBytes(10));
     const auth = await signUpload(writer, folder, randomBytes(10));
